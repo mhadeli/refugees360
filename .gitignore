@@ -6,4 +6,5 @@
 .env
 web/node_modules
 web/dist
+*.tsbuildinfo
 .DS_Store
