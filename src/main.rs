@@ -78,6 +78,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let api_router = Router::new()
         .route("/health", get(routes::health))
         .route("/overview", get(routes::overview::global_overview))
+        .route("/corridors", get(routes::overview::corridors_by_year))
+        .route(
+            "/corridors/timeline",
+            get(routes::overview::corridors_timeline),
+        )
         .route("/chat", post(routes::chat::chat_stream))
         .route("/conversations", get(routes::chat::list_conversations))
         .route(

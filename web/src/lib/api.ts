@@ -19,6 +19,39 @@ export async function fetchGlobalOverview(): Promise<{ title: string; visuals: V
   return res.json();
 }
 
+export interface TimelineYearPoint {
+  year: number;
+  refugees: number;
+  asylum_seekers: number;
+  oip: number;
+  total: number;
+}
+
+export async function fetchCorridorsTimeline(): Promise<{
+  latest_year: number;
+  years: TimelineYearPoint[];
+}> {
+  const res = await fetch('/api/corridors/timeline');
+  if (!res.ok) throw new Error('Failed to load corridor timeline');
+  return res.json();
+}
+
+export async function fetchCorridorsByYear(
+  year: number,
+  opts?: { coo?: string; coa?: string; limit?: number },
+): Promise<{
+  year: number;
+  total_displaced: number;
+  flows: import('../types').FlowArc[];
+}> {
+  const params = new URLSearchParams({ year: String(year), limit: String(opts?.limit ?? 80) });
+  if (opts?.coo) params.set('coo', opts.coo);
+  if (opts?.coa) params.set('coa', opts.coa);
+  const res = await fetch(`/api/corridors?${params.toString()}`);
+  if (!res.ok) throw new Error(`Failed to load corridors for ${year}`);
+  return res.json();
+}
+
 export async function fetchConversations(): Promise<ConversationSummary[]> {
   const res = await fetch('/api/conversations');
   if (!res.ok) return [];

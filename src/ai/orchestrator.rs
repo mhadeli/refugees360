@@ -209,7 +209,7 @@ impl Orchestrator {
         let corridors_call = FunctionCall {
             id: None,
             name: "get_movement_corridors".into(),
-            args: json!({ "year": latest, "limit": 16 }),
+            args: json!({ "year": latest, "limit": 80 }),
         };
         let origins_call = FunctionCall {
             id: None,
@@ -237,15 +237,18 @@ impl Orchestrator {
 
         let mut visuals = Vec::new();
         // Order for maximum visual clarity: KPI strip -> World Flow Map -> Global Trend -> Top Origins -> Funding Plans -> Live Briefs
-        for v in trend.visuals {
+        for v in &trend.visuals {
             if matches!(v, VisualBlock::KpiStrip { .. }) {
-                visuals.push(v);
-            } else if matches!(v, VisualBlock::Chart { .. }) {
-                visuals.push(v);
+                visuals.push(v.clone());
             }
         }
         for v in corridors.visuals {
             if matches!(v, VisualBlock::FlowMap { .. }) {
+                visuals.push(v);
+            }
+        }
+        for v in trend.visuals {
+            if matches!(v, VisualBlock::Chart { .. }) {
                 visuals.push(v);
             }
         }
@@ -682,12 +685,12 @@ impl Orchestrator {
             .map(|((fi, ti), (fnm, tnm, val))| (fi, fnm, ti, tnm, val))
             .collect();
         ranked.sort_by(|a, b| b.4.cmp(&a.4));
-        ranked.truncate(limit.clamp(5, 25));
+        ranked.truncate(limit.clamp(5, 120));
 
         let scope = match (&coo, &coa) {
             (Some(o), _) => format!("Outbound Refugee Corridors from {}", label_iso(o)),
             (_, Some(a)) => format!("Inbound Refugee Corridors into {}", label_iso(a)),
-            _ => "Major Global Refugee Movement Corridors".to_string(),
+            _ => "Global Refugee Movement Map".to_string(),
         };
 
         let citation = SourceCitation {
@@ -702,7 +705,7 @@ impl Orchestrator {
         let mut sankey_links: Vec<SankeyLink> = Vec::new();
         let mut table_rows: Vec<Map<String, Value>> = Vec::new();
 
-        for (fi, fnm, ti, tnm, val) in &ranked {
+        for (idx, (fi, fnm, ti, tnm, val)) in ranked.iter().enumerate() {
             if let (Some(fc), Some(tc)) = (coords_for_iso3(fi), coords_for_iso3(ti)) {
                 arcs.push(FlowArc {
                     from_name: fnm.clone(),
@@ -716,24 +719,28 @@ impl Orchestrator {
                 });
             }
 
-            // Prefix nodes so origin and host with same name never form a cycle in Sankey
-            let src_label = format!("Origin: {fnm}");
-            let dst_label = format!("Host: {tnm}");
-            sankey_nodes_set.insert(src_label.clone());
-            sankey_nodes_set.insert(dst_label.clone());
-            sankey_links.push(SankeyLink {
-                source: src_label,
-                target: dst_label,
-                value: *val as f64,
-            });
+            if idx < 16 {
+                // Prefix nodes so origin and host with same name never form a cycle in Sankey
+                let src_label = format!("Origin: {fnm}");
+                let dst_label = format!("Host: {tnm}");
+                sankey_nodes_set.insert(src_label.clone());
+                sankey_nodes_set.insert(dst_label.clone());
+                sankey_links.push(SankeyLink {
+                    source: src_label,
+                    target: dst_label,
+                    value: *val as f64,
+                });
+            }
 
-            let mut m = Map::new();
-            m.insert("origin".into(), json!(fnm));
-            m.insert("origin_iso3".into(), json!(fi));
-            m.insert("host".into(), json!(tnm));
-            m.insert("host_iso3".into(), json!(ti));
-            m.insert("displaced".into(), json!(val));
-            table_rows.push(m);
+            if idx < 25 {
+                let mut m = Map::new();
+                m.insert("origin".into(), json!(fnm));
+                m.insert("origin_iso3".into(), json!(fi));
+                m.insert("host".into(), json!(tnm));
+                m.insert("host_iso3".into(), json!(ti));
+                m.insert("displaced".into(), json!(val));
+                table_rows.push(m);
+            }
         }
 
         let sankey_nodes: Vec<SankeyNode> = sankey_nodes_set
@@ -746,7 +753,7 @@ impl Orchestrator {
             visuals.push(VisualBlock::FlowMap {
                 id: Uuid::new_v4().to_string(),
                 title: format!("{scope} ({year})"),
-                subtitle: Some("Arc width & color intensity scale with displaced population (Refugees + Asylum-Seekers + OIP)".into()),
+                subtitle: Some("Click any country ring to illuminate its origin → asylum paths · Toggle Origin (Red) / Asylum (Blue)".into()),
                 flows: arcs,
                 citation: citation.clone(),
             });

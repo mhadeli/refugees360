@@ -331,7 +331,7 @@ export function VisualRenderer({
           onUnpin={onUnpin}
           isPinnedView={isPinnedView}
         >
-          <FlowMapCard flows={block.flows} />
+          <FlowMapCard flows={block.flows} period={block.citation.period} />
         </CardFrame>
       );
 
