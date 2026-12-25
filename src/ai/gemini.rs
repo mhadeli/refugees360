@@ -236,8 +236,8 @@ pub fn tool_declarations() -> Value {
                     },
                     "viz_type": {
                         "type": "STRING",
-                        "enum": ["auto", "bar", "treemap", "choropleth", "line", "area"],
-                        "description": "Preferred visual format requested by the user. Use 'choropleth' for a shaded world heat map, 'treemap' for proportional share blocks, 'line'/'area' for trends, or 'auto'."
+                        "enum": ["auto", "bar", "treemap", "choropleth", "line", "area", "table", "kpi"],
+                        "description": "Exact visual format requested by the user. Returns ONLY this single visual."
                     }
                 },
                 "required": ["mode"]
@@ -297,6 +297,11 @@ pub fn tool_declarations() -> Value {
                     "limit": {
                         "type": "INTEGER",
                         "description": "Number of top corridors to return (default 15)."
+                    },
+                    "viz_type": {
+                        "type": "STRING",
+                        "enum": ["flow_map", "sankey", "table"],
+                        "description": "Exact visual to render: 'flow_map' (default world arc map), 'sankey' (flow diagram), or 'table'. Returns ONLY this single visual."
                     }
                 }
             }
@@ -374,8 +379,8 @@ pub fn tool_declarations() -> Value {
                     },
                     "viz_type": {
                         "type": "STRING",
-                        "enum": ["auto", "treemap", "sankey"],
-                        "description": "Optional preferred visual: 'treemap' for proportional donor/agency share blocks, 'sankey' for donor-to-agency flows, or 'auto'."
+                        "enum": ["sankey", "treemap", "players", "kpi", "gap_bars"],
+                        "description": "Exact visual to render for country funding ('sankey' for donor->agency flows, 'treemap' for agency share, 'players' for donor/NGO cards, 'kpi' for funding summary) or global plans ('gap_bars'). Returns ONLY this single visual."
                     }
                 }
             }
@@ -412,6 +417,11 @@ pub fn tool_declarations() -> Value {
                         "type": "ARRAY",
                         "items": { "type": "STRING" },
                         "description": "Optional list of ISO3 host countries to compare (e.g. ['LBN', 'JOR', 'TUR', 'TCD', 'UGA', 'DEU']). If omitted, evaluates the top 15 refugee-hosting countries globally."
+                    },
+                    "viz_type": {
+                        "type": "STRING",
+                        "enum": ["scatter", "bar", "table"],
+                        "description": "Exact visual to render: 'scatter' (default GDP vs per-capita quadrant), 'bar' (per 1,000 residents bars), or 'table'. Returns ONLY this single visual."
                     }
                 }
             }

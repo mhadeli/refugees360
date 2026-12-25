@@ -99,6 +99,8 @@ export default function App() {
     };
     setTurns((prev) => [...prev, userTurn]);
     setChatLoading(true);
+    setBriefingVisuals([]);
+    setActiveTab('briefing');
     setStatusMessage('Connecting to Refugee360 engine...');
     setActiveTools([]);
 
@@ -393,16 +395,42 @@ export default function App() {
 
               {briefingVisuals.length === 0 ? (
                 <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white/70 py-16 text-center dark:border-slate-800 dark:bg-slate-900/30">
-                  <Layers className="h-8 w-8 text-slate-400 dark:text-slate-600" />
-                  <h3 className="mt-3 text-sm font-semibold text-slate-800 dark:text-slate-200">
-                    Interactive Custom Visual Studio
-                  </h3>
-                  <p className="mt-1 max-w-md text-xs text-slate-500 dark:text-slate-400">
-                    Ask for any chart type in the chat—<strong>Population Pyramids</strong>,{' '}
-                    <strong>World Choropleths</strong>, <strong>Treemaps</strong>,{' '}
-                    <strong>Multi-Country Comparisons</strong>, <strong>Flow Maps</strong>,{' '}
-                    <strong>Funding Sankeys</strong>—or click a Quick Visual button above.
-                  </p>
+                  {chatLoading ? (
+                    <>
+                      <Loader2 className="h-7 w-7 animate-spin text-sky-500" />
+                      <h3 className="mt-3 text-sm font-semibold text-slate-800 dark:text-slate-200">
+                        Building your requested visual...
+                      </h3>
+                      <p className="mt-1 max-w-md text-xs text-slate-500 dark:text-slate-400">
+                        {statusMessage || 'Querying official humanitarian APIs'}
+                      </p>
+                    </>
+                  ) : turns.length > 0 ? (
+                    <>
+                      <Layers className="h-8 w-8 text-slate-400 dark:text-slate-600" />
+                      <h3 className="mt-3 text-sm font-semibold text-slate-800 dark:text-slate-200">
+                        No chart generated for this request
+                      </h3>
+                      <p className="mt-1 max-w-md text-xs text-slate-500 dark:text-slate-400">
+                        Either no official data is available for your exact query, or the response
+                        was answered directly in the chat pane on the left.
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <Layers className="h-8 w-8 text-slate-400 dark:text-slate-600" />
+                      <h3 className="mt-3 text-sm font-semibold text-slate-800 dark:text-slate-200">
+                        Interactive Custom Visual Studio
+                      </h3>
+                      <p className="mt-1 max-w-md text-xs text-slate-500 dark:text-slate-400">
+                        Ask for any specific chart in the chat—<strong>Population Pyramid</strong>,{' '}
+                        <strong>World Choropleth</strong>, <strong>Treemap</strong>,{' '}
+                        <strong>Multi-Country Comparison</strong>, <strong>Flow Map</strong>,{' '}
+                        <strong>Funding Sankey</strong>, or <strong>Table</strong>—and only that
+                        requested visual will appear here.
+                      </p>
+                    </>
+                  )}
                 </div>
               ) : (
                 <div

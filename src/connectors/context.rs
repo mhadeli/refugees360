@@ -73,20 +73,13 @@ impl ContextClient {
             pool.into_iter().take(cap).collect()
         } else {
             let needle = q_clean.to_lowercase();
-            let matched: Vec<ContextBrief> = pool
-                .iter()
+            pool.into_iter()
                 .filter(|b| {
                     b.title.to_lowercase().contains(&needle)
                         || b.summary.to_lowercase().contains(&needle)
                 })
-                .cloned()
                 .take(cap)
-                .collect();
-            if matched.is_empty() {
-                pool.into_iter().take(cap).collect()
-            } else {
-                matched
-            }
+                .collect()
         };
 
         Ok((filtered, "UN News — Refugees & Humanitarian".to_string(), un_refugees_rss))

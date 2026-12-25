@@ -797,6 +797,19 @@ impl Orchestrator {
                 };
                 ranked.truncate(top_cap);
 
+                if ranked.is_empty() {
+                    return Ok(ToolOutcome {
+                        id: None,
+                        name: "get_population_stats".into(),
+                        response_json: json!({
+                            "no_data": true,
+                            "message": format!("No UNHCR population ranking data is available for {year_to} with the requested filters.")
+                        }),
+                        visuals: vec![],
+                        citations: vec![],
+                    });
+                }
+
                 let scope_label = match (&coo, &coa) {
                     (Some(o), _) if !by_origin => format!("Host Countries for {}", label_iso(o)),
                     (_, Some(a)) if by_origin => format!("Origin Countries in {}", label_iso(a)),
@@ -821,7 +834,40 @@ impl Orchestrator {
                     format!("{scope_label} ({year_to})")
                 };
 
+                let rows: Vec<Map<String, Value>> = ranked
+                    .iter()
+                    .take(25)
+                    .enumerate()
+                    .map(|(idx, r)| {
+                        let mut m = Map::new();
+                        m.insert("rank".into(), json!(idx + 1));
+                        m.insert("country".into(), json!(clean_country_name(&r.1)));
+                        m.insert("iso3".into(), json!(r.0));
+                        m.insert("refugees".into(), json!(r.2));
+                        m.insert("asylum_seekers".into(), json!(r.3));
+                        m.insert("oip".into(), json!(r.4));
+                        m.insert("total".into(), json!(r.6));
+                        m
+                    })
+                    .collect();
+
                 let primary_visual = match viz_type {
+                    "table" => VisualBlock::Table {
+                        id: Uuid::new_v4().to_string(),
+                        title: format!("{scope_label} ({year_to})"),
+                        subtitle: Some("Sorted by total cross-border displaced population".into()),
+                        columns: vec![
+                            TableColumn { key: "rank".into(), label: "#".into(), align: "right".into(), format: "number".into() },
+                            TableColumn { key: "country".into(), label: "Country".into(), align: "left".into(), format: "text".into() },
+                            TableColumn { key: "iso3".into(), label: "ISO3".into(), align: "left".into(), format: "text".into() },
+                            TableColumn { key: "refugees".into(), label: "Refugees".into(), align: "right".into(), format: "number".into() },
+                            TableColumn { key: "asylum_seekers".into(), label: "Asylum-Seekers".into(), align: "right".into(), format: "number".into() },
+                            TableColumn { key: "oip".into(), label: "OIP".into(), align: "right".into(), format: "number".into() },
+                            TableColumn { key: "total".into(), label: "Total".into(), align: "right".into(), format: "number".into() },
+                        ],
+                        rows: rows.clone(),
+                        citation: citation.clone(),
+                    },
                     "choropleth" => VisualBlock::ChoroplethMap {
                         id: Uuid::new_v4().to_string(),
                         act_label: None,
@@ -904,23 +950,6 @@ impl Orchestrator {
                     }
                 };
 
-                let rows: Vec<Map<String, Value>> = ranked
-                    .iter()
-                    .take(25)
-                    .enumerate()
-                    .map(|(idx, r)| {
-                        let mut m = Map::new();
-                        m.insert("rank".into(), json!(idx + 1));
-                        m.insert("country".into(), json!(clean_country_name(&r.1)));
-                        m.insert("iso3".into(), json!(r.0));
-                        m.insert("refugees".into(), json!(r.2));
-                        m.insert("asylum_seekers".into(), json!(r.3));
-                        m.insert("oip".into(), json!(r.4));
-                        m.insert("total".into(), json!(r.6));
-                        m
-                    })
-                    .collect();
-
                 Ok(ToolOutcome {
                     id: None,
                     name: "get_population_stats".into(),
@@ -935,7 +964,7 @@ impl Orchestrator {
                 })
             }
             _ => {
-                // Multi-year trend
+                // Multi-year trend — returns ONLY the single requested visual (chart, table, or kpi)
                 let q = UnhcrQuery {
                     coo: coo.clone(),
                     coa: coa.clone(),
@@ -957,11 +986,28 @@ impl Orchestrator {
                 }
 
                 let scope_title = match (&coo, &coa) {
-                    (Some(o), Some(a)) => format!("{} → {}", label_iso(o), label_iso(a)),
-                    (Some(o), None) => format!("Displaced from {}", label_iso(o)),
-                    (None, Some(a)) => format!("Hosted in {}", label_iso(a)),
+                    (Some(o), Some(a)) => format!("{} → {}", clean_country_name(&label_iso(o)), clean_country_name(&label_iso(a))),
+                    (Some(o), None) => format!("Displaced from {}", clean_country_name(&label_iso(o))),
+                    (None, Some(a)) => format!("Hosted in {}", clean_country_name(&label_iso(a))),
                     (None, None) => "Global Forced Displacement".to_string(),
                 };
+
+                let total_any: i64 = by_year
+                    .values()
+                    .map(|v| v.0 + v.1 + v.2 + v.3 + v.4)
+                    .sum();
+                if by_year.is_empty() || total_any == 0 {
+                    return Ok(ToolOutcome {
+                        id: None,
+                        name: "get_population_stats".into(),
+                        response_json: json!({
+                            "no_data": true,
+                            "message": format!("No UNHCR population data is available for {scope_title} ({year_from}–{year_to}).")
+                        }),
+                        visuals: vec![],
+                        citations: vec![],
+                    });
+                }
 
                 let citation = SourceCitation {
                     source: "UNHCR".into(),
@@ -973,97 +1019,6 @@ impl Orchestrator {
                 let years: Vec<String> = by_year.keys().map(|y| y.to_string()).collect();
                 let latest_entry = by_year.iter().next_back();
                 let prev_entry = by_year.iter().rev().nth(1);
-
-                let mut visuals = Vec::new();
-                if let Some((&ly, &(refg, asy, idp, oip, stateless))) = latest_entry {
-                    let total = refg + asy + idp + oip;
-                    let delta = prev_entry.map(|(_, &(pr, pa, pi, po, _))| {
-                        let prev_tot = pr + pa + pi + po;
-                        format_pct_delta(total, prev_tot)
-                    });
-
-                    visuals.push(VisualBlock::KpiStrip {
-                        id: Uuid::new_v4().to_string(),
-                        title: format!("{scope_title} — Snapshot ({ly})"),
-                        items: vec![
-                            KpiItem {
-                                label: "Refugees (UNHCR)".into(),
-                                value: format_compact(refg),
-                                delta: prev_entry.map(|(_, p)| format_pct_delta(refg, p.0)),
-                                sublabel: Some(format!("{ly} stock")),
-                                tone: Some("sky".into()),
-                            },
-                            KpiItem {
-                                label: "Asylum-Seekers".into(),
-                                value: format_compact(asy),
-                                delta: prev_entry.map(|(_, p)| format_pct_delta(asy, p.1)),
-                                sublabel: Some("Pending claims".into()),
-                                tone: Some("amber".into()),
-                            },
-                            KpiItem {
-                                label: "Internally Displaced (IDPs)".into(),
-                                value: format_compact(idp),
-                                delta: prev_entry.map(|(_, p)| format_pct_delta(idp, p.2)),
-                                sublabel: Some("Within borders".into()),
-                                tone: Some("rose".into()),
-                            },
-                            KpiItem {
-                                label: "Combined Total".into(),
-                                value: format_compact(total),
-                                delta,
-                                sublabel: Some(format!("Incl. {} OIP · {} stateless", format_compact(oip), format_compact(stateless))),
-                                tone: Some("emerald".into()),
-                            },
-                        ],
-                        citation: citation.clone(),
-                    });
-                }
-
-                let has_idp = by_year.values().any(|v| v.2 > 0);
-                let mut series = vec![
-                    ChartSeries {
-                        name: "Refugees".into(),
-                        data: by_year.values().map(|v| v.0 as f64).collect(),
-                        stack: Some("disp".into()),
-                        color: Some("#0ea5e9".into()),
-                    },
-                    ChartSeries {
-                        name: "Asylum-Seekers".into(),
-                        data: by_year.values().map(|v| v.1 as f64).collect(),
-                        stack: Some("disp".into()),
-                        color: Some("#f59e0b".into()),
-                    },
-                ];
-                if has_idp {
-                    series.push(ChartSeries {
-                        name: "IDPs".into(),
-                        data: by_year.values().map(|v| v.2 as f64).collect(),
-                        stack: Some("disp".into()),
-                        color: Some("#f43f5e".into()),
-                    });
-                }
-                if by_year.values().any(|v| v.3 > 0) {
-                    series.push(ChartSeries {
-                        name: "Other in Need (OIP)".into(),
-                        data: by_year.values().map(|v| v.3 as f64).collect(),
-                        stack: Some("disp".into()),
-                        color: Some("#8b5cf6".into()),
-                    });
-                }
-
-                visuals.push(VisualBlock::Chart {
-                    id: Uuid::new_v4().to_string(),
-                    act_label: None,
-                    title: format!("{scope_title} Trend ({year_from}–{year_to})"),
-                    subtitle: Some("Annual end-of-year population figures (stacked)".into()),
-                    chart_type: "area".into(),
-                    categories: years.clone(),
-                    series,
-                    unit: "people".into(),
-                    annotations: vec![],
-                    direct_labels: false,
-                    citation: citation.clone(),
-                });
 
                 let table_rows: Vec<Map<String, Value>> = by_year
                     .iter()
@@ -1080,30 +1035,133 @@ impl Orchestrator {
                     })
                     .collect();
 
-                visuals.push(VisualBlock::Table {
-                    id: Uuid::new_v4().to_string(),
-                    title: format!("{scope_title} — Annual Breakdown"),
-                    subtitle: None,
-                    columns: vec![
-                        TableColumn { key: "year".into(), label: "Year".into(), align: "left".into(), format: "text".into() },
-                        TableColumn { key: "refugees".into(), label: "Refugees".into(), align: "right".into(), format: "number".into() },
-                        TableColumn { key: "asylum_seekers".into(), label: "Asylum-Seekers".into(), align: "right".into(), format: "number".into() },
-                        TableColumn { key: "idps".into(), label: "IDPs".into(), align: "right".into(), format: "number".into() },
-                        TableColumn { key: "oip".into(), label: "OIP".into(), align: "right".into(), format: "number".into() },
-                        TableColumn { key: "stateless".into(), label: "Stateless".into(), align: "right".into(), format: "number".into() },
-                    ],
-                    rows: table_rows.clone(),
-                    citation: citation.clone(),
-                });
+                let single_visual = match viz_type {
+                    "table" => VisualBlock::Table {
+                        id: Uuid::new_v4().to_string(),
+                        title: format!("{scope_title} — Annual Breakdown ({year_from}–{year_to})"),
+                        subtitle: None,
+                        columns: vec![
+                            TableColumn { key: "year".into(), label: "Year".into(), align: "left".into(), format: "text".into() },
+                            TableColumn { key: "refugees".into(), label: "Refugees".into(), align: "right".into(), format: "number".into() },
+                            TableColumn { key: "asylum_seekers".into(), label: "Asylum-Seekers".into(), align: "right".into(), format: "number".into() },
+                            TableColumn { key: "idps".into(), label: "IDPs".into(), align: "right".into(), format: "number".into() },
+                            TableColumn { key: "oip".into(), label: "OIP".into(), align: "right".into(), format: "number".into() },
+                            TableColumn { key: "stateless".into(), label: "Stateless".into(), align: "right".into(), format: "number".into() },
+                        ],
+                        rows: table_rows.clone(),
+                        citation: citation.clone(),
+                    },
+                    "kpi" => {
+                        let (&ly, &(refg, asy, idp, oip, stateless)) =
+                            latest_entry.unwrap_or((&year_to, &(0, 0, 0, 0, 0)));
+                        let total = refg + asy + idp + oip;
+                        let delta = prev_entry.map(|(_, &(pr, pa, pi, po, _))| {
+                            format_pct_delta(total, pr + pa + pi + po)
+                        });
+                        VisualBlock::KpiStrip {
+                            id: Uuid::new_v4().to_string(),
+                            title: format!("{scope_title} — Snapshot ({ly})"),
+                            items: vec![
+                                KpiItem {
+                                    label: "Refugees (UNHCR)".into(),
+                                    value: format_compact(refg),
+                                    delta: prev_entry.map(|(_, p)| format_pct_delta(refg, p.0)),
+                                    sublabel: Some(format!("{ly} stock")),
+                                    tone: Some("sky".into()),
+                                },
+                                KpiItem {
+                                    label: "Asylum-Seekers".into(),
+                                    value: format_compact(asy),
+                                    delta: prev_entry.map(|(_, p)| format_pct_delta(asy, p.1)),
+                                    sublabel: Some("Pending claims".into()),
+                                    tone: Some("amber".into()),
+                                },
+                                KpiItem {
+                                    label: "Internally Displaced (IDPs)".into(),
+                                    value: format_compact(idp),
+                                    delta: prev_entry.map(|(_, p)| format_pct_delta(idp, p.2)),
+                                    sublabel: Some("Within borders".into()),
+                                    tone: Some("rose".into()),
+                                },
+                                KpiItem {
+                                    label: "Combined Total".into(),
+                                    value: format_compact(total),
+                                    delta,
+                                    sublabel: Some(format!(
+                                        "Incl. {} OIP · {} stateless",
+                                        format_compact(oip),
+                                        format_compact(stateless)
+                                    )),
+                                    tone: Some("emerald".into()),
+                                },
+                            ],
+                            citation: citation.clone(),
+                        }
+                    }
+                    _ => {
+                        let use_line = viz_type == "line";
+                        let has_idp = by_year.values().any(|v| v.2 > 0);
+                        let stack_opt = if use_line { None } else { Some("disp".into()) };
+                        let mut series = vec![
+                            ChartSeries {
+                                name: "Refugees".into(),
+                                data: by_year.values().map(|v| v.0 as f64).collect(),
+                                stack: stack_opt.clone(),
+                                color: Some("#dc2626".into()),
+                            },
+                            ChartSeries {
+                                name: "Asylum-Seekers".into(),
+                                data: by_year.values().map(|v| v.1 as f64).collect(),
+                                stack: stack_opt.clone(),
+                                color: Some("#64748b".into()),
+                            },
+                        ];
+                        if has_idp {
+                            series.push(ChartSeries {
+                                name: "IDPs".into(),
+                                data: by_year.values().map(|v| v.2 as f64).collect(),
+                                stack: stack_opt.clone(),
+                                color: Some("#0284c7".into()),
+                            });
+                        }
+                        if by_year.values().any(|v| v.3 > 0) {
+                            series.push(ChartSeries {
+                                name: "Other in Need (OIP)".into(),
+                                data: by_year.values().map(|v| v.3 as f64).collect(),
+                                stack: stack_opt,
+                                color: Some("#94a3b8".into()),
+                            });
+                        }
+
+                        VisualBlock::Chart {
+                            id: Uuid::new_v4().to_string(),
+                            act_label: None,
+                            title: format!("{scope_title} Trend ({year_from}–{year_to})"),
+                            subtitle: Some(if use_line {
+                                "Annual end-of-year population lines (switch to Area or Data / CSV above)".into()
+                            } else {
+                                "Annual end-of-year population figures (switch to Lines or Data / CSV above)".into()
+                            }),
+                            chart_type: if use_line { "line".into() } else { "area".into() },
+                            categories: years,
+                            series,
+                            unit: "people".into(),
+                            annotations: vec![],
+                            direct_labels: use_line,
+                            citation: citation.clone(),
+                        }
+                    }
+                };
 
                 Ok(ToolOutcome {
-            id: None,
+                    id: None,
                     name: "get_population_stats".into(),
                     response_json: json!({
                         "scope": scope_title,
+                        "viz_type": viz_type,
                         "years": table_rows
                     }),
-                    visuals,
+                    visuals: vec![single_visual],
                     citations: vec![citation],
                 })
             }
@@ -1164,11 +1222,29 @@ impl Orchestrator {
         ranked.sort_by(|a, b| b.4.cmp(&a.4));
         ranked.truncate(limit.clamp(5, 120));
 
+        let viz_type = args
+            .get("viz_type")
+            .and_then(Value::as_str)
+            .unwrap_or("flow_map");
+
         let scope = match (&coo, &coa) {
-            (Some(o), _) => format!("Outbound Refugee Corridors from {}", label_iso(o)),
-            (_, Some(a)) => format!("Inbound Refugee Corridors into {}", label_iso(a)),
+            (Some(o), _) => format!("Outbound Refugee Corridors from {}", clean_country_name(&label_iso(o))),
+            (_, Some(a)) => format!("Inbound Refugee Corridors into {}", clean_country_name(&label_iso(a))),
             _ => "Global Refugee Movement Map".to_string(),
         };
+
+        if ranked.is_empty() {
+            return Ok(ToolOutcome {
+                id: None,
+                name: "get_movement_corridors".into(),
+                response_json: json!({
+                    "no_data": true,
+                    "message": format!("No UNHCR movement corridor data is available for {scope} in {year}.")
+                }),
+                visuals: vec![],
+                citations: vec![],
+            });
+        }
 
         let citation = SourceCitation {
             source: "UNHCR".into(),
@@ -1197,9 +1273,8 @@ impl Orchestrator {
             }
 
             if idx < 16 {
-                // Prefix nodes so origin and host with same name never form a cycle in Sankey
-                let src_label = format!("Origin: {fnm}");
-                let dst_label = format!("Host: {tnm}");
+                let src_label = format!("Origin: {}", clean_country_name(fnm));
+                let dst_label = format!("Host: {}", clean_country_name(tnm));
                 sankey_nodes_set.insert(src_label.clone());
                 sankey_nodes_set.insert(dst_label.clone());
                 sankey_links.push(SankeyLink {
@@ -1211,9 +1286,9 @@ impl Orchestrator {
 
             if idx < 25 {
                 let mut m = Map::new();
-                m.insert("origin".into(), json!(fnm));
+                m.insert("origin".into(), json!(clean_country_name(fnm)));
                 m.insert("origin_iso3".into(), json!(fi));
-                m.insert("host".into(), json!(tnm));
+                m.insert("host".into(), json!(clean_country_name(tnm)));
                 m.insert("host_iso3".into(), json!(ti));
                 m.insert("displaced".into(), json!(val));
                 table_rows.push(m);
@@ -1225,46 +1300,53 @@ impl Orchestrator {
             .map(|name| SankeyNode { name })
             .collect();
 
+        // Emit ONLY the single requested visual (flow_map, sankey, or table)
         let mut visuals = Vec::new();
-        if !arcs.is_empty() {
-            visuals.push(VisualBlock::FlowMap {
-                id: Uuid::new_v4().to_string(),
-                act_label: None,
-                title: format!("{scope} ({year})"),
-                subtitle: Some("Click any country ring to illuminate its origin → asylum paths · Toggle Origin (Red) / Asylum (Blue)".into()),
-                flows: arcs,
-                citation: citation.clone(),
-            });
+        match viz_type {
+            "sankey" if !sankey_links.is_empty() => {
+                visuals.push(VisualBlock::Sankey {
+                    id: Uuid::new_v4().to_string(),
+                    title: format!("{scope} ({year})"),
+                    subtitle: Some("Origin → Host displacement volume".into()),
+                    nodes: sankey_nodes,
+                    links: sankey_links,
+                    unit: "people".into(),
+                    citation: citation.clone(),
+                });
+            }
+            "table" => {
+                visuals.push(VisualBlock::Table {
+                    id: Uuid::new_v4().to_string(),
+                    title: format!("{scope} ({year})"),
+                    subtitle: None,
+                    columns: vec![
+                        TableColumn { key: "origin".into(), label: "Origin Country".into(), align: "left".into(), format: "text".into() },
+                        TableColumn { key: "host".into(), label: "Host Country".into(), align: "left".into(), format: "text".into() },
+                        TableColumn { key: "displaced".into(), label: "Displaced Population".into(), align: "right".into(), format: "number".into() },
+                    ],
+                    rows: table_rows.clone(),
+                    citation: citation.clone(),
+                });
+            }
+            _ if !arcs.is_empty() => {
+                visuals.push(VisualBlock::FlowMap {
+                    id: Uuid::new_v4().to_string(),
+                    act_label: None,
+                    title: format!("{scope} ({year})"),
+                    subtitle: Some("Click any country ring to illuminate its origin → asylum paths · Toggle Origin (Red) / Asylum (Blue)".into()),
+                    flows: arcs,
+                    citation: citation.clone(),
+                });
+            }
+            _ => {}
         }
-        if !sankey_links.is_empty() {
-            visuals.push(VisualBlock::Sankey {
-                id: Uuid::new_v4().to_string(),
-                title: format!("{scope} — Flow Breakdown ({year})"),
-                subtitle: Some("Origin → Host displacement volume".into()),
-                nodes: sankey_nodes,
-                links: sankey_links,
-                unit: "people".into(),
-                citation: citation.clone(),
-            });
-        }
-        visuals.push(VisualBlock::Table {
-            id: Uuid::new_v4().to_string(),
-            title: format!("{scope} — Corridor Table ({year})"),
-            subtitle: None,
-            columns: vec![
-                TableColumn { key: "origin".into(), label: "Origin Country".into(), align: "left".into(), format: "text".into() },
-                TableColumn { key: "host".into(), label: "Host Country".into(), align: "left".into(), format: "text".into() },
-                TableColumn { key: "displaced".into(), label: "Displaced Population".into(), align: "right".into(), format: "number".into() },
-            ],
-            rows: table_rows.clone(),
-            citation: citation.clone(),
-        });
 
         Ok(ToolOutcome {
             id: None,
             name: "get_movement_corridors".into(),
             response_json: json!({
                 "year": year,
+                "viz_type": viz_type,
                 "corridors": table_rows
             }),
             visuals,
@@ -1276,48 +1358,131 @@ impl Orchestrator {
         let latest = self.unhcr.fetch_latest_year().await;
         let coo = clean_iso(args.get("coo_iso3"));
         let coa = clean_iso(args.get("coa_iso3"));
-        let requested_year = args.get("year").and_then(Value::as_i64).unwrap_or(latest);
+        let explicit_year = args.get("year").and_then(Value::as_i64);
+        let requested_year = explicit_year.unwrap_or(latest);
         let viz_type = args
             .get("viz_type")
             .and_then(Value::as_str)
             .unwrap_or("pyramid");
 
-        // UNHCR often publishes annual demographics later than population totals;
-        // automatically fall back to the latest published year with non-zero age/sex data.
+        let scope = match (&coo, &coa) {
+            (Some(o), Some(a)) => format!("{} → {}", clean_country_name(&label_iso(o)), clean_country_name(&label_iso(a))),
+            (Some(o), None) => format!("Displaced from {}", clean_country_name(&label_iso(o))),
+            (None, Some(a)) => format!("Hosted in {}", clean_country_name(&label_iso(a))),
+            (None, None) => "Global Displaced Population".to_string(),
+        };
+
+        // Helper closure-style query for a candidate year
         let mut effective_year = requested_year;
         let mut records = Vec::new();
         let mut url = String::new();
-        for offset in 0..=3i64 {
-            let candidate_year = (requested_year - offset).max(2001);
+        let mut found_year: Option<i64> = None;
+
+        // If user explicitly requested a specific year, check that year first!
+        if let Some(exact_y) = explicit_year {
             let q = UnhcrQuery {
                 coo: coo.clone(),
                 coa: coa.clone(),
-                year: Some(candidate_year),
+                year: Some(exact_y),
                 limit: 2000,
                 ..Default::default()
             };
             let (recs, u) = self.unhcr.fetch_demographics(&q).await?;
-            let cohort_sum: i64 = recs
+            let sum: i64 = recs
                 .iter()
                 .map(|r| {
-                    r.f_0_4
-                        + r.f_5_11
-                        + r.f_12_17
-                        + r.f_18_59
-                        + r.f_60
-                        + r.m_0_4
-                        + r.m_5_11
-                        + r.m_12_17
-                        + r.m_18_59
-                        + r.m_60
+                    r.f_0_4 + r.f_5_11 + r.f_12_17 + r.f_18_59 + r.f_60
+                        + r.m_0_4 + r.m_5_11 + r.m_12_17 + r.m_18_59 + r.m_60
                 })
                 .sum();
-            effective_year = candidate_year;
-            url = u;
-            if cohort_sum > 0 {
+            if sum > 0 {
                 records = recs;
-                break;
+                url = u;
+                found_year = Some(exact_y);
+            } else {
+                // Probe earlier years ONLY to inform the user what latest year IS available — do NOT silently plot a different year!
+                let mut latest_avail: Option<i64> = None;
+                for offset in 1..=3i64 {
+                    let cy = (exact_y - offset).max(2001);
+                    let pq = UnhcrQuery {
+                        coo: coo.clone(),
+                        coa: coa.clone(),
+                        year: Some(cy),
+                        limit: 2000,
+                        ..Default::default()
+                    };
+                    if let Ok((precs, _)) = self.unhcr.fetch_demographics(&pq).await {
+                        let psum: i64 = precs
+                            .iter()
+                            .map(|r| {
+                                r.f_0_4 + r.f_5_11 + r.f_12_17 + r.f_18_59 + r.f_60
+                                    + r.m_0_4 + r.m_5_11 + r.m_12_17 + r.m_18_59 + r.m_60
+                            })
+                            .sum();
+                        if psum > 0 {
+                            latest_avail = Some(cy);
+                            break;
+                        }
+                    }
+                }
+                return Ok(ToolOutcome {
+                    id: None,
+                    name: "get_demographics".into(),
+                    response_json: json!({
+                        "no_data": true,
+                        "scope": scope,
+                        "requested_year": exact_y,
+                        "latest_available_year": latest_avail,
+                        "message": match latest_avail {
+                            Some(y) => format!("No UNHCR age/sex demographic data is available for {scope} in {exact_y}. The latest published year with data is {y}."),
+                            None => format!("No UNHCR age/sex demographic data is available for {scope} in {exact_y}."),
+                        }
+                    }),
+                    visuals: vec![],
+                    citations: vec![],
+                });
             }
+        } else {
+            // No specific year requested — find the latest published year automatically
+            for offset in 0..=3i64 {
+                let candidate_year = (requested_year - offset).max(2001);
+                let q = UnhcrQuery {
+                    coo: coo.clone(),
+                    coa: coa.clone(),
+                    year: Some(candidate_year),
+                    limit: 2000,
+                    ..Default::default()
+                };
+                let (recs, u) = self.unhcr.fetch_demographics(&q).await?;
+                let cohort_sum: i64 = recs
+                    .iter()
+                    .map(|r| {
+                        r.f_0_4 + r.f_5_11 + r.f_12_17 + r.f_18_59 + r.f_60
+                            + r.m_0_4 + r.m_5_11 + r.m_12_17 + r.m_18_59 + r.m_60
+                    })
+                    .sum();
+                if cohort_sum > 0 {
+                    effective_year = candidate_year;
+                    records = recs;
+                    url = u;
+                    found_year = Some(candidate_year);
+                    break;
+                }
+            }
+        }
+
+        if found_year.is_none() {
+            return Ok(ToolOutcome {
+                id: None,
+                name: "get_demographics".into(),
+                response_json: json!({
+                    "no_data": true,
+                    "scope": scope,
+                    "message": format!("No UNHCR age/sex demographic data is available for {scope}.")
+                }),
+                visuals: vec![],
+                citations: vec![],
+            });
         }
 
         let (mut f0, mut f5, mut f12, mut f18, mut f60, mut f_tot) = (0i64, 0, 0, 0, 0, 0);
@@ -1352,20 +1517,7 @@ impl Orchestrator {
         let pct_female = if total > 0 { (f_tot as f64 / total as f64) * 100.0 } else { 0.0 };
         let pct_children = if total > 0 { (children as f64 / total as f64) * 100.0 } else { 0.0 };
 
-        let scope = match (&coo, &coa) {
-            (Some(o), Some(a)) => format!("{} → {}", clean_country_name(&label_iso(o)), clean_country_name(&label_iso(a))),
-            (Some(o), None) => format!("Displaced from {}", clean_country_name(&label_iso(o))),
-            (None, Some(a)) => format!("Hosted in {}", clean_country_name(&label_iso(a))),
-            (None, None) => "Global Displaced Population".to_string(),
-        };
-
         let year = effective_year;
-        let fallback_note = if effective_year != requested_year {
-            format!(" ({requested_year} demographics not yet published by UNHCR; showing latest published year {effective_year})")
-        } else {
-            String::new()
-        };
-
         let citation = SourceCitation {
             source: "UNHCR".into(),
             dataset: "Demographics API v1".into(),
@@ -1373,43 +1525,38 @@ impl Orchestrator {
             url,
         };
 
-        let mut visuals = Vec::new();
-        if total > 0 {
-            visuals.push(VisualBlock::PopulationPyramid {
-                id: Uuid::new_v4().to_string(),
-                act_label: Some("DEMOGRAPHICS · AGE & GENDER PYRAMID".into()),
-                title: format!(
-                    "Children make up {pct_children:.1}% of {scope} ({pct_female:.1}% female · {year})"
-                ),
-                subtitle: Some(format!(
-                    "UNHCR age- and sex-disaggregated sample of {} people{fallback_note} — switch views for Pyramid, Grouped Bar, Donut, or CSV",
-                    format_compact(total)
-                )),
-                cohorts: vec![
-                    "0–4".into(),
-                    "5–11".into(),
-                    "12–17".into(),
-                    "18–59".into(),
-                    "60+".into(),
-                ],
-                female: vec![f0, f5, f12, f18, f60],
-                male: vec![m0, m5, m12, m18, m60],
-                female_total: f_tot,
-                male_total: m_tot,
-                children_total: children,
-                total,
-                preferred_view: viz_type.to_string(),
-                citation: citation.clone(),
-            });
-        }
+        let pyramid = VisualBlock::PopulationPyramid {
+            id: Uuid::new_v4().to_string(),
+            act_label: Some("DEMOGRAPHICS · AGE & GENDER PYRAMID".into()),
+            title: format!(
+                "Children make up {pct_children:.1}% of {scope} ({pct_female:.1}% female · {year})"
+            ),
+            subtitle: Some(format!(
+                "UNHCR age- and sex-disaggregated sample of {} people ({year} latest published demographics) — switch views for Pyramid, Grouped Bar, Donut, or CSV",
+                format_compact(total)
+            )),
+            cohorts: vec![
+                "0–4".into(),
+                "5–11".into(),
+                "12–17".into(),
+                "18–59".into(),
+                "60+".into(),
+            ],
+            female: vec![f0, f5, f12, f18, f60],
+            male: vec![m0, m5, m12, m18, m60],
+            female_total: f_tot,
+            male_total: m_tot,
+            children_total: children,
+            total,
+            preferred_view: viz_type.to_string(),
+            citation: citation.clone(),
+        };
 
         Ok(ToolOutcome {
             id: None,
             name: "get_demographics".into(),
             response_json: json!({
-                "requested_year": requested_year,
                 "year": year,
-                "fallback_used": effective_year != requested_year,
                 "scope": scope,
                 "viz_type": viz_type,
                 "total_disaggregated": total,
@@ -1426,7 +1573,7 @@ impl Orchestrator {
                     "60+": { "female": f60, "male": m60 }
                 }
             }),
-            visuals,
+            visuals: vec![pyramid],
             citations: vec![citation],
         })
     }
@@ -1791,7 +1938,24 @@ impl Orchestrator {
 
         if let Some(country_iso) = iso {
             let summary = self.fts.fetch_country_funding(&country_iso, year).await?;
-            let cname = label_iso(&country_iso);
+            let cname = clean_country_name(&label_iso(&country_iso));
+            if summary.flow_count == 0
+                && summary.total_incoming_usd <= 0.0
+                && summary.top_donors.is_empty()
+                && summary.top_recipients.is_empty()
+            {
+                return Ok(ToolOutcome {
+                    id: None,
+                    name: "get_funding_and_players".into(),
+                    response_json: json!({
+                        "no_data": true,
+                        "message": format!("No UN OCHA FTS humanitarian funding data is available for {cname} in {year}.")
+                    }),
+                    visuals: vec![],
+                    citations: vec![],
+                });
+            }
+
             let citation = SourceCitation {
                 source: "UN OCHA FTS".into(),
                 dataset: "Financial Tracking Service Public API v1".into(),
@@ -1799,133 +1963,139 @@ impl Orchestrator {
                 url: summary.source_url.clone(),
             };
 
-            let mut visuals = Vec::new();
-            let top_plan = summary.related_plans.first();
-            visuals.push(VisualBlock::KpiStrip {
-                id: Uuid::new_v4().to_string(),
-                title: format!("Humanitarian Funding & Players — {cname} ({year})"),
-                items: vec![
-                    KpiItem {
-                        label: "Total Incoming Funding".into(),
-                        value: format_usd(summary.total_incoming_usd),
-                        delta: None,
-                        sublabel: Some(format!("{} reported flows", summary.flow_count)),
-                        tone: Some("emerald".into()),
-                    },
-                    KpiItem {
-                        label: "Unpaid Pledges".into(),
-                        value: format_usd(summary.total_pledges_usd),
-                        delta: None,
-                        sublabel: Some("Committed / pending".into()),
-                        tone: Some("amber".into()),
-                    },
-                    KpiItem {
-                        label: "Appeal Requirement".into(),
-                        value: top_plan
-                            .map(|p| format_usd(p.requirements_usd))
-                            .unwrap_or_else(|| "N/A".into()),
-                        delta: None,
-                        sublabel: top_plan.map(|p| p.name.clone()),
-                        tone: Some("sky".into()),
-                    },
-                    KpiItem {
-                        label: "Appeal Coverage".into(),
-                        value: top_plan
-                            .map(|p| format!("{:.1}%", p.coverage_pct))
-                            .unwrap_or_else(|| "N/A".into()),
-                        delta: None,
-                        sublabel: top_plan.map(|p| format!("Funded: {}", format_usd(p.funding_usd))),
-                        tone: Some("rose".into()),
-                    },
-                ],
-                citation: citation.clone(),
-            });
-
-            // Donor -> Implementing Agency Sankey or Treemap (respecting viz_type)
             let viz_type = args
                 .get("viz_type")
                 .and_then(Value::as_str)
-                .unwrap_or("auto");
+                .unwrap_or("sankey");
 
-            if viz_type == "treemap" && !summary.top_recipients.is_empty() {
-                visuals.push(VisualBlock::Treemap {
-                    id: Uuid::new_v4().to_string(),
-                    act_label: Some("PLAYERS · FUNDING SHARE TREEMAP".into()),
-                    title: format!("Implementing Agency Funding Share in {cname} ({year})"),
-                    subtitle: Some("Proportional USD funding received across UN agencies & NGOs".into()),
-                    items: summary
-                        .top_recipients
-                        .iter()
-                        .map(|r| TreemapItem {
-                            name: r.name.clone(),
-                            value: r.amount_usd,
-                            iso3: None,
-                            category: Some("Agency".into()),
-                        })
-                        .collect(),
-                    unit: "usd".into(),
-                    citation: citation.clone(),
-                });
-            } else if !summary.donor_to_recipient_flows.is_empty() {
-                let mut nodes_set: HashSet<String> = HashSet::new();
-                let mut links: Vec<SankeyLink> = Vec::new();
-                for pair in summary.donor_to_recipient_flows.iter().take(15) {
-                    let s = format!("Donor: {}", shorten_org(&pair.donor));
-                    let t = format!("Agency: {}", shorten_org(&pair.recipient));
-                    nodes_set.insert(s.clone());
-                    nodes_set.insert(t.clone());
-                    links.push(SankeyLink {
-                        source: s,
-                        target: t,
-                        value: pair.amount_usd,
+            // Emit ONLY the single visual requested (sankey, treemap, players, or kpi)
+            let mut visuals = Vec::new();
+            match viz_type {
+                "kpi" => {
+                    let top_plan = summary.related_plans.first();
+                    visuals.push(VisualBlock::KpiStrip {
+                        id: Uuid::new_v4().to_string(),
+                        title: format!("Humanitarian Funding Summary — {cname} ({year})"),
+                        items: vec![
+                            KpiItem {
+                                label: "Total Incoming Funding".into(),
+                                value: format_usd(summary.total_incoming_usd),
+                                delta: None,
+                                sublabel: Some(format!("{} reported flows", summary.flow_count)),
+                                tone: Some("emerald".into()),
+                            },
+                            KpiItem {
+                                label: "Unpaid Pledges".into(),
+                                value: format_usd(summary.total_pledges_usd),
+                                delta: None,
+                                sublabel: Some("Committed / pending".into()),
+                                tone: Some("amber".into()),
+                            },
+                            KpiItem {
+                                label: "Appeal Requirement".into(),
+                                value: top_plan
+                                    .map(|p| format_usd(p.requirements_usd))
+                                    .unwrap_or_else(|| "N/A".into()),
+                                delta: None,
+                                sublabel: top_plan.map(|p| clean_plan_name(&p.name)),
+                                tone: Some("sky".into()),
+                            },
+                            KpiItem {
+                                label: "Appeal Coverage".into(),
+                                value: top_plan
+                                    .map(|p| format!("{:.1}%", p.coverage_pct))
+                                    .unwrap_or_else(|| "N/A".into()),
+                                delta: None,
+                                sublabel: top_plan
+                                    .map(|p| format!("Funded: {}", format_usd(p.funding_usd))),
+                                tone: Some("rose".into()),
+                            },
+                        ],
+                        citation: citation.clone(),
                     });
                 }
-                visuals.push(VisualBlock::Sankey {
-                    id: Uuid::new_v4().to_string(),
-                    title: format!("Donor → Implementing Player Flows in {cname} ({year})"),
-                    subtitle: Some("USD funding flows tracked by UN OCHA FTS".into()),
-                    nodes: nodes_set.into_iter().map(|name| SankeyNode { name }).collect(),
-                    links,
-                    unit: "usd".into(),
-                    citation: citation.clone(),
-                });
-            }
-
-            // Player Cards (Active Implementing Agencies + Top Donors)
-            let mut entities: Vec<EntityCard> = Vec::new();
-            for rec in summary.top_recipients.iter().take(6) {
-                entities.push(EntityCard {
-                    name: rec.name.clone(),
-                    role: "Implementing Agency / Partner".into(),
-                    primary_metric: format_usd(rec.amount_usd),
-                    secondary_metric: Some(format!("{} funding flows", rec.flow_count)),
-                    tags: vec![cname.clone(), year.to_string()],
-                    url: Some("https://fts.unocha.org/".into()),
-                });
-            }
-            for don in summary.top_donors.iter().take(6) {
-                entities.push(EntityCard {
-                    name: don.name.clone(),
-                    role: "Major Donor".into(),
-                    primary_metric: format_usd(don.amount_usd),
-                    secondary_metric: Some(format!("{} contributions", don.flow_count)),
-                    tags: vec!["Donor".into(), year.to_string()],
-                    url: Some("https://fts.unocha.org/".into()),
-                });
-            }
-
-            if !entities.is_empty() {
-                visuals.push(VisualBlock::EntityList {
-                    id: Uuid::new_v4().to_string(),
-                    title: format!("Key Humanitarian Players & Donors — {cname} ({year})"),
-                    subtitle: Some("Top funded UN agencies, NGOs, and government donors".into()),
-                    entities,
-                    citation: citation.clone(),
-                });
+                "treemap" if !summary.top_recipients.is_empty() => {
+                    visuals.push(VisualBlock::Treemap {
+                        id: Uuid::new_v4().to_string(),
+                        act_label: Some("PLAYERS · FUNDING SHARE TREEMAP".into()),
+                        title: format!("Implementing Agency Funding Share in {cname} ({year})"),
+                        subtitle: Some("Proportional USD funding received across UN agencies & NGOs".into()),
+                        items: summary
+                            .top_recipients
+                            .iter()
+                            .map(|r| TreemapItem {
+                                name: r.name.clone(),
+                                value: r.amount_usd,
+                                iso3: None,
+                                category: Some("Agency".into()),
+                            })
+                            .collect(),
+                        unit: "usd".into(),
+                        citation: citation.clone(),
+                    });
+                }
+                "players" => {
+                    let mut entities: Vec<EntityCard> = Vec::new();
+                    for rec in summary.top_recipients.iter().take(6) {
+                        entities.push(EntityCard {
+                            name: rec.name.clone(),
+                            role: "Implementing Agency / Partner".into(),
+                            primary_metric: format_usd(rec.amount_usd),
+                            secondary_metric: Some(format!("{} funding flows", rec.flow_count)),
+                            tags: vec![cname.clone(), year.to_string()],
+                            url: Some("https://fts.unocha.org/".into()),
+                        });
+                    }
+                    for don in summary.top_donors.iter().take(6) {
+                        entities.push(EntityCard {
+                            name: don.name.clone(),
+                            role: "Major Donor".into(),
+                            primary_metric: format_usd(don.amount_usd),
+                            secondary_metric: Some(format!("{} contributions", don.flow_count)),
+                            tags: vec!["Donor".into(), year.to_string()],
+                            url: Some("https://fts.unocha.org/".into()),
+                        });
+                    }
+                    if !entities.is_empty() {
+                        visuals.push(VisualBlock::EntityList {
+                            id: Uuid::new_v4().to_string(),
+                            title: format!("Key Humanitarian Players & Donors — {cname} ({year})"),
+                            subtitle: Some("Top funded UN agencies, NGOs, and government donors".into()),
+                            entities,
+                            citation: citation.clone(),
+                        });
+                    }
+                }
+                _ => {
+                    if !summary.donor_to_recipient_flows.is_empty() {
+                        let mut nodes_set: HashSet<String> = HashSet::new();
+                        let mut links: Vec<SankeyLink> = Vec::new();
+                        for pair in summary.donor_to_recipient_flows.iter().take(15) {
+                            let s = format!("Donor: {}", shorten_org(&pair.donor));
+                            let t = format!("Agency: {}", shorten_org(&pair.recipient));
+                            nodes_set.insert(s.clone());
+                            nodes_set.insert(t.clone());
+                            links.push(SankeyLink {
+                                source: s,
+                                target: t,
+                                value: pair.amount_usd,
+                            });
+                        }
+                        visuals.push(VisualBlock::Sankey {
+                            id: Uuid::new_v4().to_string(),
+                            title: format!("Donor → Implementing Player Flows in {cname} ({year})"),
+                            subtitle: Some("USD funding flows tracked by UN OCHA FTS".into()),
+                            nodes: nodes_set.into_iter().map(|name| SankeyNode { name }).collect(),
+                            links,
+                            unit: "usd".into(),
+                            citation: citation.clone(),
+                        });
+                    }
+                }
             }
 
             return Ok(ToolOutcome {
-            id: None,
+                id: None,
                 name: "get_funding_and_players".into(),
                 response_json: serde_json::to_value(&summary)?,
                 visuals,
@@ -2031,6 +2201,20 @@ impl Orchestrator {
         let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(6) as usize;
 
         let (items, source_name, url) = self.context.fetch_updates(query, limit).await?;
+        if items.is_empty() {
+            return Ok(ToolOutcome {
+                id: None,
+                name: "get_context_updates".into(),
+                response_json: json!({
+                    "no_data": true,
+                    "query": query,
+                    "message": format!("No recent humanitarian situation reports matched '{query}'.")
+                }),
+                visuals: vec![],
+                citations: vec![],
+            });
+        }
+
         let citation = SourceCitation {
             source: source_name,
             dataset: "Live Situation Reports & News".into(),
@@ -2202,7 +2386,7 @@ impl Orchestrator {
         let scatter = VisualBlock::ScatterMatrix {
             id: Uuid::new_v4().to_string(),
             act_label: Some("ACT III · THE HOST CAPACITY PARADOX".into()),
-            title: matrix_title,
+            title: matrix_title.clone(),
             subtitle: format!(
                 "Major host countries ({year}): GDP per capita (log scale) vs. cross-border displaced per 1,000 residents. Bubble area reflects total hosted population."
             ),
@@ -2231,26 +2415,68 @@ impl Orchestrator {
             })
             .collect();
 
-        let table = VisualBlock::Table {
-            id: Uuid::new_v4().to_string(),
-            title: format!("Host Country Capacity & Per-Capita Burden ({year})"),
-            subtitle: Some("Sorted by displaced people hosted per 1,000 host inhabitants".into()),
-            columns: vec![
-                TableColumn { key: "country".into(), label: "Host Country".into(), align: "left".into(), format: "text".into() },
-                TableColumn { key: "displaced_hosted".into(), label: "Displaced Hosted".into(), align: "right".into(), format: "number".into() },
-                TableColumn { key: "per_1000_residents".into(), label: "Per 1,000 Residents".into(), align: "right".into(), format: "number".into() },
-                TableColumn { key: "gdp_per_capita".into(), label: "GDP / Capita".into(), align: "right".into(), format: "currency".into() },
-                TableColumn { key: "per_1b_gdp".into(), label: "Per $1B GDP".into(), align: "right".into(), format: "number".into() },
-            ],
-            rows: rows.clone(),
-            citation: citation.clone(),
+        if enriched.is_empty() {
+            return Ok(ToolOutcome {
+                id: None,
+                name: "get_host_burden_metrics".into(),
+                response_json: json!({
+                    "no_data": true,
+                    "message": format!("No combined UNHCR + World Bank host capacity data is available for {year} with the requested countries.")
+                }),
+                visuals: vec![],
+                citations: vec![],
+            });
+        }
+
+        let viz_type = args
+            .get("viz_type")
+            .and_then(Value::as_str)
+            .unwrap_or("scatter");
+
+        let single_visual = match viz_type {
+            "table" => VisualBlock::Table {
+                id: Uuid::new_v4().to_string(),
+                title: format!("Host Country Capacity & Per-Capita Burden ({year})"),
+                subtitle: Some("Sorted by displaced people hosted per 1,000 host inhabitants".into()),
+                columns: vec![
+                    TableColumn { key: "country".into(), label: "Host Country".into(), align: "left".into(), format: "text".into() },
+                    TableColumn { key: "displaced_hosted".into(), label: "Displaced Hosted".into(), align: "right".into(), format: "number".into() },
+                    TableColumn { key: "per_1000_residents".into(), label: "Per 1,000 Residents".into(), align: "right".into(), format: "number".into() },
+                    TableColumn { key: "gdp_per_capita".into(), label: "GDP / Capita".into(), align: "right".into(), format: "currency".into() },
+                    TableColumn { key: "per_1b_gdp".into(), label: "Per $1B GDP".into(), align: "right".into(), format: "number".into() },
+                ],
+                rows: rows.clone(),
+                citation: citation.clone(),
+            },
+            "bar" => {
+                let top_bar: Vec<_> = enriched.iter().take(12).collect();
+                VisualBlock::Chart {
+                    id: Uuid::new_v4().to_string(),
+                    act_label: Some("HOST BURDEN · PER-CAPITA RANKING".into()),
+                    title: matrix_title,
+                    subtitle: Some(format!("Cross-border displaced hosted per 1,000 inhabitants ({year})")),
+                    chart_type: "horizontal_bar".into(),
+                    categories: top_bar.iter().map(|r| r.1.clone()).collect(),
+                    series: vec![ChartSeries {
+                        name: "Per 1,000 residents".into(),
+                        data: top_bar.iter().map(|r| (r.4 * 10.0).round() / 10.0).collect(),
+                        stack: None,
+                        color: Some("#dc2626".into()),
+                    }],
+                    unit: "people".into(),
+                    annotations: vec![],
+                    direct_labels: true,
+                    citation: citation.clone(),
+                }
+            }
+            _ => scatter,
         };
 
         Ok(ToolOutcome {
             id: None,
             name: "get_host_burden_metrics".into(),
-            response_json: json!({ "year": year, "host_burden": rows }),
-            visuals: vec![scatter, table],
+            response_json: json!({ "year": year, "viz_type": viz_type, "host_burden": rows }),
+            visuals: vec![single_visual],
             citations: vec![citation],
         })
     }
@@ -2310,6 +2536,19 @@ impl Orchestrator {
             ranked.sort_by(|a, b| b.2.cmp(&a.2));
             ranked.truncate(12);
 
+            if ranked.is_empty() {
+                return Ok(ToolOutcome {
+                    id: None,
+                    name: "get_unrwa_and_idmc".into(),
+                    response_json: json!({
+                        "no_data": true,
+                        "message": format!("No {dataset} country data is available for {year_to}.")
+                    }),
+                    visuals: vec![],
+                    citations: vec![],
+                });
+            }
+
             let citation = SourceCitation {
                 source: source_label.into(),
                 dataset: metric_title.into(),
@@ -2347,24 +2586,11 @@ impl Orchestrator {
                 })
                 .collect();
 
-            let table = VisualBlock::Table {
-                id: Uuid::new_v4().to_string(),
-                title: format!("{metric_title} — Country Table ({year_to})"),
-                subtitle: None,
-                columns: vec![
-                    TableColumn { key: "country".into(), label: "Country / Territory".into(), align: "left".into(), format: "text".into() },
-                    TableColumn { key: "iso3".into(), label: "ISO3".into(), align: "left".into(), format: "text".into() },
-                    TableColumn { key: "total".into(), label: "Total Displaced".into(), align: "right".into(), format: "number".into() },
-                ],
-                rows: rows.clone(),
-                citation: citation.clone(),
-            };
-
             return Ok(ToolOutcome {
                 id: None,
                 name: "get_unrwa_and_idmc".into(),
                 response_json: json!({ "dataset": dataset, "year": year_to, "countries": rows }),
-                visuals: vec![chart, table],
+                visuals: vec![chart],
                 citations: vec![citation],
             });
         }
@@ -2440,6 +2666,19 @@ impl Orchestrator {
             .fetch_monthly_asylum(iso.as_deref(), since)
             .await?;
 
+        if points.is_empty() {
+            return Ok(ToolOutcome {
+                id: None,
+                name: "get_eu_asylum_monthly".into(),
+                response_json: json!({
+                    "no_data": true,
+                    "message": format!("No Eurostat monthly asylum data is available for {geo_label} since {since}.")
+                }),
+                visuals: vec![],
+                citations: vec![],
+            });
+        }
+
         let period_str = match (points.first(), points.last()) {
             (Some(f), Some(l)) => format!("{} – {}", f.month, l.month),
             _ => since.to_string(),
@@ -2453,58 +2692,15 @@ impl Orchestrator {
         };
 
         let total_window: i64 = points.iter().map(|p| p.applicants).sum();
-        let latest_pt = points.last();
-        let prev_pt = if points.len() >= 2 {
-            points.get(points.len() - 2)
-        } else {
-            None
-        };
-        let peak_pt = points.iter().max_by_key(|p| p.applicants);
 
-        let mut visuals = Vec::new();
-        if let Some(lp) = latest_pt {
-            visuals.push(VisualBlock::KpiStrip {
-                id: Uuid::new_v4().to_string(),
-                title: format!("Monthly EU Asylum Pulse — {geo_label}"),
-                items: vec![
-                    KpiItem {
-                        label: format!("Latest Month ({})", lp.month),
-                        value: format_compact(lp.applicants),
-                        delta: prev_pt.map(|pp| format_pct_delta(lp.applicants, pp.applicants)),
-                        sublabel: Some("First-time applicants".into()),
-                        tone: Some("sky".into()),
-                    },
-                    KpiItem {
-                        label: "Period Total".into(),
-                        value: format_compact(total_window),
-                        delta: None,
-                        sublabel: Some(format!("Across {} months", points.len())),
-                        tone: Some("amber".into()),
-                    },
-                    KpiItem {
-                        label: "Monthly Average".into(),
-                        value: format_compact(if points.is_empty() { 0 } else { total_window / points.len() as i64 }),
-                        delta: None,
-                        sublabel: Some("Claims per month".into()),
-                        tone: Some("emerald".into()),
-                    },
-                    KpiItem {
-                        label: "Peak Month".into(),
-                        value: peak_pt.map(|p| format_compact(p.applicants)).unwrap_or_else(|| "—".into()),
-                        delta: None,
-                        sublabel: peak_pt.map(|p| p.month.clone()),
-                        tone: Some("rose".into()),
-                    },
-                ],
-                citation: citation.clone(),
-            });
-        }
-
-        visuals.push(VisualBlock::Chart {
+        let chart = VisualBlock::Chart {
             id: Uuid::new_v4().to_string(),
             act_label: None,
             title: format!("Monthly First-Time Asylum Applications — {geo_label}"),
-            subtitle: Some(format!("High-frequency Eurostat monthly tracking ({period_str})")),
+            subtitle: Some(format!(
+                "High-frequency Eurostat monthly tracking ({period_str} · total {} claims)",
+                format_compact(total_window)
+            )),
             chart_type: "area".into(),
             categories: points.iter().map(|p| p.month.clone()).collect(),
             series: vec![ChartSeries {
@@ -2517,7 +2713,7 @@ impl Orchestrator {
             annotations: vec![],
             direct_labels: false,
             citation: citation.clone(),
-        });
+        };
 
         Ok(ToolOutcome {
             id: None,
@@ -2528,12 +2724,12 @@ impl Orchestrator {
                 "total": total_window,
                 "monthly": points
             }),
-            visuals,
+            visuals: vec![chart],
             citations: vec![citation],
         })
     }
 
-    /// Searches real-time global media via GDELT 2.0 DOC API (with automatic UN News fallback).
+    /// Searches real-time global media via GDELT 2.0 DOC API (or reports no_data honestly).
     async fn tool_search_global_media(&self, args: &Value) -> AppResult<ToolOutcome> {
         let query = args.get("query").and_then(Value::as_str).unwrap_or("refugees");
         let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(8) as usize;
@@ -2541,12 +2737,25 @@ impl Orchestrator {
         let (mut items, mut url) = self.gdelt.search_articles(query, limit).await?;
         let mut source = "GDELT 2.0 Global Media".to_string();
 
-        // If GDELT rate-limits or returns empty, seamlessly fall back to UN News / ReliefWeb
         if items.is_empty() {
             let (fallback, fb_src, fb_url) = self.context.fetch_updates(query, limit).await?;
             items = fallback;
             source = fb_src;
             url = fb_url;
+        }
+
+        if items.is_empty() {
+            return Ok(ToolOutcome {
+                id: None,
+                name: "search_global_media".into(),
+                response_json: json!({
+                    "no_data": true,
+                    "query": query,
+                    "message": format!("No live global media articles matched '{query}'.")
+                }),
+                visuals: vec![],
+                citations: vec![],
+            });
         }
 
         let citation = SourceCitation {
@@ -2573,20 +2782,38 @@ impl Orchestrator {
         })
     }
 
-    /// Queries OCHA HDX HAPI v2 3W Operational Presence (or falls back gracefully to OCHA FTS players).
+    /// Queries OCHA HDX HAPI v2 3W Operational Presence (honestly reports if unconfigured or no data).
     async fn tool_field_presence_3w(&self, args: &Value) -> AppResult<ToolOutcome> {
         let iso = clean_iso(args.get("country_iso3"))
             .ok_or_else(|| AppError::BadRequest("country_iso3 is required".into()))?;
-        let cname = label_iso(&iso);
+        let cname = clean_country_name(&label_iso(&iso));
 
         if !self.hapi.is_configured() {
-            // Gracefully fall back to OCHA FTS implementing partners so the user still gets real players
-            return self
-                .tool_funding_and_players(&json!({ "country_iso3": iso, "year": 2025 }))
-                .await;
+            return Ok(ToolOutcome {
+                id: None,
+                name: "get_field_presence_3w".into(),
+                response_json: json!({
+                    "no_data": true,
+                    "message": format!("OCHA HDX HAPI 3W Operational Presence data is not enabled (set HDX_HAPI_EMAIL in .env to query 3W field presence for {cname}).")
+                }),
+                visuals: vec![],
+                citations: vec![],
+            });
         }
 
         let (orgs, url) = self.hapi.fetch_operational_presence(&iso).await?;
+        if orgs.is_empty() {
+            return Ok(ToolOutcome {
+                id: None,
+                name: "get_field_presence_3w".into(),
+                response_json: json!({
+                    "no_data": true,
+                    "message": format!("No OCHA HDX HAPI 3W operational presence records are available for {cname}.")
+                }),
+                visuals: vec![],
+                citations: vec![],
+            });
+        }
         let citation = SourceCitation {
             source: "UN OCHA HDX HAPI v2".into(),
             dataset: "3W Operational Presence (Who does What, Where)".into(),
