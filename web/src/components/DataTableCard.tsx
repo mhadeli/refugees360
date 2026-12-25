@@ -81,27 +81,27 @@ export function DataTableCard({ title, columns, rows }: DataTableCardProps) {
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
             placeholder="Filter rows..."
-            className="w-full rounded-lg border border-slate-700/80 bg-slate-950/70 py-1.5 pl-8 pr-3 text-xs text-slate-200 placeholder-slate-500 focus:border-sky-500 focus:outline-none"
+            className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pl-8 pr-3 text-xs text-slate-800 placeholder-slate-400 focus:border-sky-500 focus:outline-none dark:border-slate-700/80 dark:bg-slate-950/70 dark:text-slate-200 dark:placeholder-slate-500"
           />
         </div>
         <button
           onClick={exportCsv}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/70 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-sky-500/60 hover:text-sky-300"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:border-sky-500 hover:text-sky-600 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-200 dark:hover:border-sky-500/60 dark:hover:text-sky-300"
         >
           <Download className="h-3.5 w-3.5" />
           Export CSV
         </button>
       </div>
 
-      <div className="overflow-x-auto rounded-lg border border-slate-800">
+      <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
         <table className="w-full border-collapse text-left text-xs">
-          <thead className="bg-slate-900/90 text-[11px] uppercase tracking-wider text-slate-400">
+          <thead className="bg-slate-100 text-[11px] uppercase tracking-wider text-slate-600 dark:bg-slate-900/90 dark:text-slate-400">
             <tr>
               {columns.map((col) => (
                 <th
                   key={col.key}
                   onClick={() => toggleSort(col.key)}
-                  className={`cursor-pointer select-none px-3 py-2.5 font-semibold transition hover:text-slate-200 ${
+                  className={`cursor-pointer select-none px-3 py-2.5 font-semibold transition hover:text-slate-900 dark:hover:text-slate-200 ${
                     col.align === 'right' ? 'text-right' : 'text-left'
                   }`}
                 >
@@ -109,18 +109,21 @@ export function DataTableCard({ title, columns, rows }: DataTableCardProps) {
                     {col.label}
                     {sortKey === col.key &&
                       (sortDir === 'asc' ? (
-                        <ArrowUp className="h-3 w-3 text-sky-400" />
+                        <ArrowUp className="h-3 w-3 text-sky-600 dark:text-sky-400" />
                       ) : (
-                        <ArrowDown className="h-3 w-3 text-sky-400" />
+                        <ArrowDown className="h-3 w-3 text-sky-600 dark:text-sky-400" />
                       ))}
                   </span>
                 </th>
               ))}
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-800/80 bg-slate-950/40">
+          <tbody className="divide-y divide-slate-200 bg-white dark:divide-slate-800/80 dark:bg-slate-950/40">
             {filtered.map((row, i) => (
-              <tr key={i} className="transition hover:bg-slate-800/40">
+              <tr
+                key={i}
+                className="transition hover:bg-slate-50 dark:hover:bg-slate-800/40"
+              >
                 {columns.map((col) => {
                   const raw = row[col.key];
                   const num = Number(raw);
@@ -133,7 +136,7 @@ export function DataTableCard({ title, columns, rows }: DataTableCardProps) {
                   return (
                     <td
                       key={col.key}
-                      className={`whitespace-nowrap px-3 py-2 text-slate-200 ${
+                      className={`whitespace-nowrap px-3 py-2 text-slate-700 dark:text-slate-200 ${
                         col.align === 'right' ? 'text-right font-mono tabular-nums' : ''
                       }`}
                     >

@@ -37,12 +37,6 @@ function ensureWorldMapRegistered() {
 
 type MapPerspective = 'origin' | 'asylum';
 
-const RED_ORIGIN = '#ff3b5c';
-const RED_SOFT = 'rgba(255, 59, 92, 0.14)';
-const VIOLET_MID = '#a855f7';
-const BLUE_ASYLUM = '#00d4ff';
-const BLUE_SOFT = 'rgba(0, 212, 255, 0.14)';
-
 // Fixed absolute population references so sizes stay true to headcount across years & filters
 const RING_REF_PEOPLE = 6_500_000;
 const FLOW_REF_PEOPLE = 2_800_000;
@@ -76,48 +70,89 @@ function flowWidthForPeople(people: number, focused: boolean): number {
   return Math.max(focused ? 1.0 : 0.75, Math.min(focused ? 13 : 10, norm * scale));
 }
 
-function flowOpacityForPeople(people: number, focused: boolean): number {
+function flowOpacityForPeople(people: number, focused: boolean, isDark: boolean): number {
   const norm = Math.min(1, Math.sqrt(Math.max(people, 0) / FLOW_REF_PEOPLE));
-  return focused ? 0.45 + norm * 0.52 : 0.24 + norm * 0.62;
+  if (isDark) {
+    return focused ? 0.5 + norm * 0.48 : 0.28 + norm * 0.6;
+  }
+  return focused ? 0.58 + norm * 0.38 : 0.34 + norm * 0.56;
 }
 
 /** Deterministic subtle curvature variation so nearby corridors fan gracefully without colliding. */
 function corridorCurveness(fromIso: string, toIso: string, idx: number): number {
-  const hash =
-    (fromIso.charCodeAt(0) * 17 + toIso.charCodeAt(0) * 31 + idx * 7) % 11;
+  const hash = (fromIso.charCodeAt(0) * 17 + toIso.charCodeAt(0) * 31 + idx * 7) % 11;
   return 0.16 + hash * 0.018;
-}
-
-function makeDirectionalGradient(
-  from: [number, number],
-  to: [number, number],
-  alphaHex = '',
-) {
-  const dx = to[0] - from[0];
-  const dy = to[1] - from[1];
-  const x0 = dx >= 0 ? 0 : 1;
-  const x1 = dx >= 0 ? 1 : 0;
-  const y0 = dy <= 0 ? 0 : 1;
-  const y1 = dy <= 0 ? 1 : 0;
-  return new echarts.graphic.LinearGradient(x0, y0, x1, y1, [
-    { offset: 0, color: `${RED_ORIGIN}${alphaHex}` },
-    { offset: 0.52, color: `${VIOLET_MID}${alphaHex}` },
-    { offset: 1, color: `${BLUE_ASYLUM}${alphaHex}` },
-  ]);
 }
 
 interface FlowMapCardProps {
   flows: FlowArc[];
   period?: string;
   enableTimeline?: boolean;
+  theme?: 'dark' | 'light';
 }
 
 export function FlowMapCard({
   flows: initialFlows,
   period,
   enableTimeline = true,
+  theme = 'dark',
 }: FlowMapCardProps) {
   ensureWorldMapRegistered();
+
+  const isDark = theme === 'dark';
+
+  // High-contrast palette tuned for crisp legibility in both Night and Light modes
+  const palette = useMemo(
+    () =>
+      isDark
+        ? {
+            red: '#ff4265',
+            redSoft: 'rgba(255, 66, 101, 0.16)',
+            violet: '#a855f7',
+            blue: '#00d4ff',
+            blueSoft: 'rgba(0, 212, 255, 0.16)',
+            canvasBg:
+              'radial-gradient(ellipse at 50% 42%, #16233b 0%, #0f192c 62%, #0a1120 100%)',
+            landArea: '#2b3b54',
+            landBorder: '#536b8d',
+            landHover: '#364b6a',
+            landHoverBorder: '#7c96ba',
+            landShadow: 'rgba(2, 6, 16, 0.5)',
+            labelColor: '#f1f5f9',
+            labelHalo: '#0c1526',
+            particleColor: '#ffffff',
+            tooltipBg: 'rgba(15, 23, 42, 0.96)',
+            tooltipBorder: '#334155',
+            tooltipText: '#f8fafc',
+            tooltipMuted: '#94a3b8',
+            barBg: '#1e293b',
+            timelineIdle: '#334155',
+          }
+        : {
+            red: '#e11d48',
+            redSoft: 'rgba(225, 29, 72, 0.14)',
+            violet: '#7c3aed',
+            blue: '#0284c7',
+            blueSoft: 'rgba(2, 132, 199, 0.14)',
+            canvasBg:
+              'radial-gradient(ellipse at 50% 42%, #e9f2fa 0%, #dce9f5 65%, #d0e1f0 100%)',
+            landArea: '#ffffff',
+            landBorder: '#94a3b8',
+            landHover: '#f1f5f9',
+            landHoverBorder: '#475569',
+            landShadow: 'rgba(15, 23, 42, 0.10)',
+            labelColor: '#0f172a',
+            labelHalo: '#ffffff',
+            particleColor: '#0f172a',
+            tooltipBg: 'rgba(255, 255, 255, 0.97)',
+            tooltipBorder: '#cbd5e1',
+            tooltipText: '#0f172a',
+            tooltipMuted: '#64748b',
+            barBg: '#e2e8f0',
+            timelineIdle: '#cbd5e1',
+          },
+    [isDark],
+  );
 
   const initialYear = useMemo(() => {
     const parsed = Number.parseInt(period ?? '', 10);
@@ -298,27 +333,41 @@ export function FlowMapCard({
 
   const option = useMemo<echarts.EChartsCoreOption>(() => {
     const isFocused = Boolean(selectedIso);
-    const ringColor = perspective === 'origin' ? RED_ORIGIN : BLUE_ASYLUM;
-    const ringFill = perspective === 'origin' ? RED_SOFT : BLUE_SOFT;
-    const partnerColor = perspective === 'origin' ? BLUE_ASYLUM : RED_ORIGIN;
-    const partnerFill = perspective === 'origin' ? BLUE_SOFT : RED_SOFT;
+    const ringColor = perspective === 'origin' ? palette.red : palette.blue;
+    const ringFill = perspective === 'origin' ? palette.redSoft : palette.blueSoft;
+    const partnerColor = perspective === 'origin' ? palette.blue : palette.red;
+    const partnerFill = perspective === 'origin' ? palette.blueSoft : palette.redSoft;
 
-    // Layer 1: Atmospheric outer halo ribbons for major corridors (gives bioluminescent depth)
+    const makeGrad = (from: [number, number], to: [number, number]) => {
+      const dx = to[0] - from[0];
+      const dy = to[1] - from[1];
+      const x0 = dx >= 0 ? 0 : 1;
+      const x1 = dx >= 0 ? 1 : 0;
+      const y0 = dy <= 0 ? 0 : 1;
+      const y1 = dy <= 0 ? 1 : 0;
+      return new echarts.graphic.LinearGradient(x0, y0, x1, y1, [
+        { offset: 0, color: palette.red },
+        { offset: 0.52, color: palette.violet },
+        { offset: 1, color: palette.blue },
+      ]);
+    };
+
+    // Layer 1: Atmospheric outer halo ribbons
     const haloLines = visibleFlows.slice(0, 22).map((f, idx) => {
       const coreW = flowWidthForPeople(f.value, isFocused);
       const curve = corridorCurveness(f.from_iso3, f.to_iso3, idx);
       return {
         coords: [f.from_coords, f.to_coords],
         lineStyle: {
-          width: coreW * 2.5,
-          opacity: isFocused ? 0.16 : 0.11,
+          width: coreW * 2.4,
+          opacity: isDark ? (isFocused ? 0.18 : 0.12) : isFocused ? 0.14 : 0.09,
           curveness: curve,
-          color: makeDirectionalGradient(f.from_coords, f.to_coords),
+          color: makeGrad(f.from_coords, f.to_coords),
         },
       };
     });
 
-    // Layer 2: Crisp core proportional flow ribbons (Red Origin -> Violet -> Cyan Asylum)
+    // Layer 2: Crisp proportional flow ribbons
     const coreLines = visibleFlows.map((f, idx) => {
       const coreW = flowWidthForPeople(f.value, isFocused);
       const curve = corridorCurveness(f.from_iso3, f.to_iso3, idx);
@@ -332,16 +381,18 @@ export function FlowMapCard({
         sharePct: displayedTotal > 0 ? (f.value / displayedTotal) * 100 : 0,
         lineStyle: {
           width: coreW,
-          opacity: flowOpacityForPeople(f.value, isFocused),
+          opacity: flowOpacityForPeople(f.value, isFocused, isDark),
           curveness: curve,
           cap: 'round',
-          color: makeDirectionalGradient(f.from_coords, f.to_coords),
+          color: makeGrad(f.from_coords, f.to_coords),
         },
       };
     });
 
-    // Layer 3: Living directional flow streams (animated arrow-comets moving Origin -> Asylum)
-    const streamCount = isFocused ? Math.min(visibleFlows.length, 24) : Math.min(visibleFlows.length, 18);
+    // Layer 3: Animated directional arrow streams (Origin -> Asylum)
+    const streamCount = isFocused
+      ? Math.min(visibleFlows.length, 24)
+      : Math.min(visibleFlows.length, 18);
     const streamLines = animateStreams
       ? visibleFlows.slice(0, streamCount).map((f, idx) => {
           const curve = corridorCurveness(f.from_iso3, f.to_iso3, idx);
@@ -356,7 +407,7 @@ export function FlowMapCard({
         })
       : [];
 
-    // Concentric editorial rings (outer proportional ring + delicate inner ring for major crises)
+    // Area-proportional hollow rings
     const primaryRings = primaryNodes.map((n, idx) => {
       const isSelected = selectedIso === n.iso3;
       const dimmed = isFocused && !isSelected;
@@ -370,9 +421,9 @@ export function FlowMapCard({
         itemStyle: {
           color: isSelected ? ringFill : dimmed ? 'transparent' : ringFill,
           borderColor: ringColor,
-          borderWidth: isSelected ? 2.6 : 1.7,
-          opacity: dimmed ? 0.16 : 0.96,
-          shadowBlur: isSelected ? 22 : 9,
+          borderWidth: isSelected ? 2.6 : 1.8,
+          opacity: dimmed ? 0.18 : 0.96,
+          shadowBlur: isDark ? (isSelected ? 20 : 8) : isSelected ? 10 : 3,
           shadowColor: ringColor,
         },
         label: {
@@ -380,10 +431,10 @@ export function FlowMapCard({
           position: 'right',
           distance: 7,
           formatter: (p: { name: string }) => p.name.replace(/\s*\(.*?\)/g, ''),
-          color: isSelected ? '#ffffff' : '#dbe4f0',
+          color: palette.labelColor,
           fontSize: isSelected ? 11.5 : 10,
-          fontWeight: isSelected ? 700 : 500,
-          textBorderColor: '#070a10',
+          fontWeight: isSelected ? 700 : 600,
+          textBorderColor: palette.labelHalo,
           textBorderWidth: 3,
         },
       };
@@ -400,9 +451,9 @@ export function FlowMapCard({
           itemStyle: {
             color: 'transparent',
             borderColor: ringColor,
-            borderWidth: 0.9,
+            borderWidth: 0.95,
             borderType: 'dashed',
-            opacity: dimmed ? 0.08 : isSelected ? 0.65 : 0.35,
+            opacity: dimmed ? 0.08 : isSelected ? 0.65 : 0.38,
           },
         };
       });
@@ -413,17 +464,16 @@ export function FlowMapCard({
         name: n.name,
         iso3: n.iso3,
         value: [n.coords[0], n.coords[1], n.total],
-        symbolSize: selectedIso === n.iso3 ? 6 : 3.2,
+        symbolSize: selectedIso === n.iso3 ? 6 : 3.4,
         itemStyle: {
-          color: '#ffffff',
-          borderColor: ringColor,
+          color: isDark ? '#ffffff' : ringColor,
+          borderColor: isDark ? ringColor : '#ffffff',
           borderWidth: 1.5,
           opacity: dimmed ? 0.2 : 0.95,
         },
       };
     });
 
-    // Connected partner rings sized by the exact corridor headcount on the same people scale
     const partnerFlowTotals = new Map<string, number>();
     for (const f of visibleFlows) {
       const key = perspective === 'origin' ? f.to_iso3 : f.from_iso3;
@@ -443,7 +493,7 @@ export function FlowMapCard({
           borderColor: partnerColor,
           borderWidth: 1.8,
           opacity: 0.96,
-          shadowBlur: 12,
+          shadowBlur: isDark ? 10 : 4,
           shadowColor: partnerColor,
         },
         label: {
@@ -451,9 +501,10 @@ export function FlowMapCard({
           position: 'right',
           distance: 6,
           formatter: (p: { name: string }) => p.name.replace(/\s*\(.*?\)/g, ''),
-          color: '#f1f5f9',
+          color: palette.labelColor,
           fontSize: 10,
-          textBorderColor: '#070a10',
+          fontWeight: 500,
+          textBorderColor: palette.labelHalo,
           textBorderWidth: 3,
         },
       };
@@ -463,11 +514,11 @@ export function FlowMapCard({
       backgroundColor: 'transparent',
       tooltip: {
         trigger: 'item',
-        backgroundColor: 'rgba(8, 11, 18, 0.96)',
-        borderColor: '#2a3346',
+        backgroundColor: palette.tooltipBg,
+        borderColor: palette.tooltipBorder,
         borderWidth: 1,
         padding: [10, 12],
-        textStyle: { color: '#f8fafc', fontSize: 12 },
+        textStyle: { color: palette.tooltipText, fontSize: 12 },
         formatter: (params: Record<string, unknown>) => {
           if (params.seriesName === 'Core Flows') {
             const d = params.data as {
@@ -477,18 +528,18 @@ export function FlowMapCard({
               sharePct: number;
             };
             const barW = Math.max(8, Math.min(100, (d.value / FLOW_REF_PEOPLE) * 100));
-            return `<div style="font-size:10px;letter-spacing:0.1em;color:#94a3b8;text-transform:uppercase;margin-bottom:4px">Refugee Flow Corridor</div>
+            return `<div style="font-size:10px;letter-spacing:0.1em;color:${palette.tooltipMuted};text-transform:uppercase;margin-bottom:4px">Refugee Flow Corridor</div>
                     <div style="font-weight:600;font-size:13px;margin-bottom:4px">
-                      <span style="color:${RED_ORIGIN}">${d.fromName}</span>
-                      <span style="color:#64748b"> → </span>
-                      <span style="color:${BLUE_ASYLUM}">${d.toName}</span>
+                      <span style="color:${palette.red}">${d.fromName}</span>
+                      <span style="color:${palette.tooltipMuted}"> → </span>
+                      <span style="color:${palette.blue}">${d.toName}</span>
                     </div>
                     <div style="display:flex;justify-content:space-between;gap:14px;font-family:monospace;font-size:12px">
-                      <span style="color:#ffffff;font-weight:700">${formatNumber(d.value)} people</span>
-                      <span style="color:#94a3b8">${d.sharePct.toFixed(1)}% of mapped</span>
+                      <span style="color:${palette.tooltipText};font-weight:700">${formatNumber(d.value)} people</span>
+                      <span style="color:${palette.tooltipMuted}">${d.sharePct.toFixed(1)}% of mapped</span>
                     </div>
-                    <div style="margin-top:6px;height:4px;width:100%;background:#1e293b;border-radius:99px;overflow:hidden">
-                      <div style="height:100%;width:${barW}%;background:linear-gradient(90deg,${RED_ORIGIN},${VIOLET_MID},${BLUE_ASYLUM})"></div>
+                    <div style="margin-top:6px;height:4px;width:100%;background:${palette.barBg};border-radius:99px;overflow:hidden">
+                      <div style="height:100%;width:${barW}%;background:linear-gradient(90deg,${palette.red},${palette.violet},${palette.blue})"></div>
                     </div>`;
           }
           const d = params.data as {
@@ -498,12 +549,12 @@ export function FlowMapCard({
           };
           if (d?.value) {
             const isOrig = d.role === 'origin';
-            const badgeColor = isOrig ? RED_ORIGIN : BLUE_ASYLUM;
+            const badgeColor = isOrig ? palette.red : palette.blue;
             const roleText = isOrig ? 'COUNTRY OF ORIGIN' : 'COUNTRY OF ASYLUM';
             return `<div style="font-size:10px;letter-spacing:0.1em;color:${badgeColor};font-weight:700">${roleText}</div>
-                    <div style="font-weight:600;font-size:13px;margin:2px 0">${d.name}</div>
-                    <div style="color:#e2e8f0;font-family:monospace;font-weight:600">${formatNumber(d.value[2])} people</div>
-                    <div style="color:#64748b;font-size:10px;margin-top:4px">Click ring to isolate radiating corridors</div>`;
+                    <div style="font-weight:600;font-size:13px;margin:2px 0;color:${palette.tooltipText}">${d.name}</div>
+                    <div style="color:${palette.tooltipText};font-family:monospace;font-weight:600">${formatNumber(d.value[2])} people</div>
+                    <div style="color:${palette.tooltipMuted};font-size:10px;margin-top:4px">Click ring to isolate radiating corridors</div>`;
           }
           return '';
         },
@@ -515,16 +566,16 @@ export function FlowMapCard({
         center: activeRegion.center,
         scaleLimit: { min: 1.0, max: 9 },
         itemStyle: {
-          areaColor: '#161c28',
-          borderColor: '#253045',
-          borderWidth: 0.65,
-          shadowColor: 'rgba(0, 0, 0, 0.55)',
-          shadowBlur: 12,
+          areaColor: palette.landArea,
+          borderColor: palette.landBorder,
+          borderWidth: 0.85,
+          shadowColor: palette.landShadow,
+          shadowBlur: isDark ? 10 : 6,
         },
         emphasis: {
           itemStyle: {
-            areaColor: '#1f2838',
-            borderColor: '#384866',
+            areaColor: palette.landHover,
+            borderColor: palette.landHoverBorder,
           },
           label: { show: false },
         },
@@ -546,8 +597,8 @@ export function FlowMapCard({
           emphasis: {
             lineStyle: {
               opacity: 1,
-              shadowBlur: 14,
-              shadowColor: '#ffffff',
+              shadowBlur: 12,
+              shadowColor: isDark ? '#ffffff' : palette.violet,
             },
           },
           data: coreLines,
@@ -564,7 +615,7 @@ export function FlowMapCard({
             trailLength: 0.42,
             symbol: 'arrow',
             symbolSize: 5.5,
-            color: '#f8fafc',
+            color: palette.particleColor,
           },
           data: streamLines,
         },
@@ -615,6 +666,8 @@ export function FlowMapCard({
     activeRegion,
     animateStreams,
     displayedTotal,
+    palette,
+    isDark,
   ]);
 
   function handleChartClick(params: Record<string, unknown>) {
@@ -643,41 +696,38 @@ export function FlowMapCard({
 
   return (
     <div
-      className={`relative overflow-hidden rounded-xl border border-slate-800/90 shadow-2xl ${
+      className={`relative overflow-hidden rounded-xl border border-slate-300 shadow-xl dark:border-slate-700/80 ${
         expanded ? 'fixed inset-4 z-50 flex flex-col' : ''
       }`}
-      style={{
-        background:
-          'radial-gradient(ellipse at 50% 42%, #0e1525 0%, #070a11 68%, #04060b 100%)',
-      }}
+      style={{ background: palette.canvasBg }}
     >
-      {/* Top-Left Refugee Project Editorial HUD */}
+      {/* Top-Left Editorial HUD */}
       <div className="pointer-events-none absolute left-4 top-3.5 z-10 flex flex-col gap-2">
-        <div className="pointer-events-auto flex items-baseline gap-3">
-          <span className="font-mono text-3xl font-light tracking-tight text-white tabular-nums drop-shadow">
+        <div className="pointer-events-auto flex items-baseline gap-3 rounded-xl bg-white/75 px-3 py-1.5 backdrop-blur-md dark:bg-slate-950/65">
+          <span className="font-mono text-3xl font-light tracking-tight text-slate-900 tabular-nums dark:text-white">
             {activeYear}
           </span>
           <div className="flex flex-col">
-            <span className="text-[10px] font-medium uppercase tracking-[0.15em] text-slate-400">
+            <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-300">
               {selectedDossier
                 ? selectedDossier.name
                 : perspective === 'origin'
                   ? 'Global Origin Flows'
                   : 'Global Asylum Flows'}
             </span>
-            <span className="font-mono text-xs font-semibold text-slate-100 tabular-nums">
+            <span className="font-mono text-xs font-semibold text-slate-800 tabular-nums dark:text-slate-100">
               {formatCompact(selectedDossier ? selectedDossier.total : displayedTotal, 'people')}{' '}
-              <span className="font-sans font-normal text-slate-500">
+              <span className="font-sans font-normal text-slate-500 dark:text-slate-400">
                 across {visibleFlows.length} corridors
               </span>
             </span>
           </div>
-          {yearLoading && <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-400" />}
+          {yearLoading && <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-500" />}
         </div>
 
         {/* Dual Mode Toggle + Controls */}
         <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
-          <div className="inline-flex rounded-full border border-slate-700/80 bg-[#0b101b]/90 p-0.5 backdrop-blur">
+          <div className="inline-flex rounded-full border border-slate-300/90 bg-white/90 p-0.5 shadow-sm backdrop-blur dark:border-slate-700/80 dark:bg-slate-950/85">
             <button
               onClick={() => {
                 setPerspective('origin');
@@ -685,11 +735,14 @@ export function FlowMapCard({
               }}
               className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider transition ${
                 perspective === 'origin'
-                  ? 'bg-[#ff3b5c]/20 text-[#ff6b81] ring-1 ring-[#ff3b5c]/50'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'bg-rose-500/15 text-rose-700 ring-1 ring-rose-500/50 dark:bg-[#ff4265]/20 dark:text-[#ff6b81]'
+                  : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
               }`}
             >
-              <span className="h-2 w-2 rounded-full border border-[#ff3b5c] bg-[#ff3b5c]/30" />
+              <span
+                className="h-2 w-2 rounded-full border"
+                style={{ borderColor: palette.red, backgroundColor: palette.redSoft }}
+              />
               Origin
             </button>
             <button
@@ -699,21 +752,24 @@ export function FlowMapCard({
               }}
               className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider transition ${
                 perspective === 'asylum'
-                  ? 'bg-[#00d4ff]/20 text-[#38bdf8] ring-1 ring-[#00d4ff]/50'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'bg-sky-500/15 text-sky-700 ring-1 ring-sky-500/50 dark:bg-[#00d4ff]/20 dark:text-[#38bdf8]'
+                  : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
               }`}
             >
-              <span className="h-2 w-2 rounded-full border border-[#00d4ff] bg-[#00d4ff]/30" />
+              <span
+                className="h-2 w-2 rounded-full border"
+                style={{ borderColor: palette.blue, backgroundColor: palette.blueSoft }}
+              />
               Asylum
             </button>
           </div>
 
           <button
             onClick={() => setAnimateStreams((v) => !v)}
-            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[10px] font-medium backdrop-blur transition ${
+            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[10px] font-medium shadow-sm backdrop-blur transition ${
               animateStreams
-                ? 'border-sky-500/40 bg-sky-500/15 text-sky-200'
-                : 'border-slate-800 bg-[#0b101b]/80 text-slate-400 hover:text-slate-200'
+                ? 'border-sky-500/50 bg-sky-500/15 text-sky-800 dark:text-sky-200'
+                : 'border-slate-300 bg-white/85 text-slate-600 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-950/80 dark:text-slate-400 dark:hover:text-slate-200'
             }`}
           >
             <Sparkles className="h-2.5 w-2.5" />
@@ -723,7 +779,7 @@ export function FlowMapCard({
           {selectedIso && (
             <button
               onClick={() => setSelectedIso(null)}
-              className="inline-flex items-center gap-1 rounded-full border border-slate-600 bg-[#0b101b]/95 px-2.5 py-1 text-[10px] font-medium text-white hover:border-sky-400"
+              className="inline-flex items-center gap-1 rounded-full border border-slate-400 bg-white/95 px-2.5 py-1 text-[10px] font-medium text-slate-900 shadow-sm hover:border-sky-500 dark:border-slate-600 dark:bg-slate-950/95 dark:text-white"
             >
               <X className="h-3 w-3" /> Reset Focus
             </button>
@@ -734,15 +790,15 @@ export function FlowMapCard({
       {/* Top-Right Region Camera Presets & Fullscreen Toggle */}
       {!selectedDossier && (
         <div className="absolute right-3 top-3.5 z-10 flex items-center gap-1.5">
-          <div className="hidden sm:inline-flex items-center rounded-full border border-slate-800/90 bg-[#0b101b]/85 p-0.5 backdrop-blur">
+          <div className="hidden sm:inline-flex items-center rounded-full border border-slate-300/90 bg-white/90 p-0.5 shadow-sm backdrop-blur dark:border-slate-700/80 dark:bg-slate-950/85">
             {REGION_VIEWS.map((r) => (
               <button
                 key={r.id}
                 onClick={() => setRegionId(r.id)}
                 className={`rounded-full px-2 py-0.5 text-[10px] font-medium transition ${
                   regionId === r.id
-                    ? 'bg-slate-700/80 text-white'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? 'bg-slate-900 text-white dark:bg-slate-700 dark:text-white'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
                 }`}
               >
                 {r.label}
@@ -752,7 +808,7 @@ export function FlowMapCard({
           <button
             onClick={() => setExpanded((e) => !e)}
             title={expanded ? 'Exit theater view' : 'Expand map'}
-            className="flex h-7 w-7 items-center justify-center rounded-full border border-slate-800 bg-[#0b101b]/90 text-slate-300 backdrop-blur transition hover:border-sky-400 hover:text-white"
+            className="flex h-7 w-7 items-center justify-center rounded-full border border-slate-300 bg-white/90 text-slate-700 shadow-sm backdrop-blur transition hover:border-sky-500 hover:text-sky-600 dark:border-slate-700 dark:bg-slate-950/90 dark:text-slate-300 dark:hover:text-white"
           >
             {expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
           </button>
@@ -761,30 +817,32 @@ export function FlowMapCard({
 
       {/* Right Floating Country Dossier Drawer (on ring click) */}
       {selectedDossier && (
-        <aside className="absolute right-3 top-3 z-10 w-68 rounded-xl border border-slate-700/80 bg-[#090d16]/92 p-3.5 shadow-2xl backdrop-blur-md">
+        <aside className="absolute right-3 top-3 z-10 w-68 rounded-xl border border-slate-300 bg-white/95 p-3.5 shadow-2xl backdrop-blur-md dark:border-slate-700/80 dark:bg-slate-950/92">
           <div className="flex items-start justify-between gap-2">
             <div>
               <div
                 className="text-[9px] font-bold uppercase tracking-[0.15em]"
-                style={{ color: perspective === 'origin' ? RED_ORIGIN : BLUE_ASYLUM }}
+                style={{ color: perspective === 'origin' ? palette.red : palette.blue }}
               >
                 {perspective === 'origin' ? 'Fleeing From' : 'Hosted In'} · {activeYear}
               </div>
-              <h4 className="mt-0.5 text-sm font-semibold text-white">{selectedDossier.name}</h4>
-              <div className="font-mono text-xs font-semibold text-slate-200 tabular-nums">
+              <h4 className="mt-0.5 text-sm font-semibold text-slate-900 dark:text-white">
+                {selectedDossier.name}
+              </h4>
+              <div className="font-mono text-xs font-semibold text-slate-700 tabular-nums dark:text-slate-200">
                 {formatNumber(selectedDossier.total)} people
               </div>
             </div>
             <button
               onClick={() => setSelectedIso(null)}
-              className="rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+              className="rounded-md p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
             >
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
 
-          <div className="mt-3 border-t border-slate-800/90 pt-2.5">
-            <div className="mb-2 text-[10px] font-medium uppercase tracking-wider text-slate-400">
+          <div className="mt-3 border-t border-slate-200 pt-2.5 dark:border-slate-800">
+            <div className="mb-2 text-[10px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
               {perspective === 'origin' ? 'Top Asylum Destinations' : 'Top Origin Countries'}
             </div>
             <div className="max-h-60 space-y-2 overflow-y-auto pr-1">
@@ -793,18 +851,22 @@ export function FlowMapCard({
                 return (
                   <div key={p.iso3} className="space-y-0.5">
                     <div className="flex items-center justify-between text-[11px]">
-                      <span className="truncate text-slate-200 pr-2">{p.name}</span>
-                      <span className="font-mono text-[10px] text-slate-300 tabular-nums">
+                      <span className="truncate text-slate-800 pr-2 dark:text-slate-200">
+                        {p.name}
+                      </span>
+                      <span className="font-mono text-[10px] text-slate-600 tabular-nums dark:text-slate-300">
                         {formatCompact(p.value, 'people')}{' '}
-                        <span className="text-slate-500">({pct.toFixed(0)}%)</span>
+                        <span className="text-slate-400 dark:text-slate-500">
+                          ({pct.toFixed(0)}%)
+                        </span>
                       </span>
                     </div>
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800/90">
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
                       <div
                         className="h-full rounded-full"
                         style={{
                           width: `${Math.max(4, pct)}%`,
-                          background: `linear-gradient(90deg, ${RED_ORIGIN}, ${VIOLET_MID}, ${BLUE_ASYLUM})`,
+                          background: `linear-gradient(90deg, ${palette.red}, ${palette.violet}, ${palette.blue})`,
                         }}
                       />
                     </div>
@@ -816,7 +878,7 @@ export function FlowMapCard({
         </aside>
       )}
 
-      {/* Main Glowing World Canvas */}
+      {/* Main World Canvas */}
       <div className={expanded ? 'flex-1 min-h-0' : ''}>
         <EChartBox
           option={option}
@@ -827,7 +889,7 @@ export function FlowMapCard({
 
       {/* Largest Corridors Quick-Inspect Strip */}
       {topCorridors.length > 0 && (
-        <div className="flex items-center gap-1.5 overflow-x-auto border-t border-slate-800/60 bg-[#080c14]/90 px-4 py-2">
+        <div className="flex items-center gap-1.5 overflow-x-auto border-t border-slate-200 bg-white/90 px-4 py-2 dark:border-slate-800/80 dark:bg-slate-950/90">
           <span className="shrink-0 text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-500 mr-1">
             Largest Flows
           </span>
@@ -840,14 +902,18 @@ export function FlowMapCard({
                 onClick={() => setSelectedIso((curr) => (curr === targetIso ? null : targetIso))}
                 className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] transition ${
                   active
-                    ? 'border-sky-400/70 bg-sky-500/15 text-white'
-                    : 'border-slate-800 bg-slate-900/70 text-slate-300 hover:border-slate-600 hover:text-white'
+                    ? 'border-sky-500 bg-sky-500/15 text-slate-900 dark:text-white'
+                    : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-400 dark:border-slate-800 dark:bg-slate-900/80 dark:text-slate-300 dark:hover:border-slate-600 dark:hover:text-white'
                 }`}
               >
-                <span className="font-semibold text-[#ff6b81]">{c.from_iso3}</span>
-                <ArrowRight className="h-2.5 w-2.5 text-slate-500" />
-                <span className="font-semibold text-[#38bdf8]">{c.to_iso3}</span>
-                <span className="font-mono text-[10px] text-slate-400">
+                <span className="font-semibold" style={{ color: palette.red }}>
+                  {c.from_iso3}
+                </span>
+                <ArrowRight className="h-2.5 w-2.5 text-slate-400" />
+                <span className="font-semibold" style={{ color: palette.blue }}>
+                  {c.to_iso3}
+                </span>
+                <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
                   {formatCompact(c.value, 'people')}
                 </span>
               </button>
@@ -858,12 +924,12 @@ export function FlowMapCard({
 
       {/* Bottom Interactive Chronological Bar-Chart Timeline */}
       {enableTimeline && timeline.length > 0 && (
-        <div className="border-t border-slate-800/80 bg-[#090d15] px-4 py-2.5">
+        <div className="border-t border-slate-200 bg-slate-50/95 px-4 py-2.5 dark:border-slate-800/80 dark:bg-slate-950/95">
           <div className="flex items-end gap-3">
             <button
               onClick={() => setPlaying((p) => !p)}
               title={playing ? 'Pause timeline' : 'Animate across years'}
-              className="mb-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-slate-700 bg-slate-900 text-slate-200 transition hover:border-sky-400 hover:text-white"
+              className="mb-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-slate-300 bg-white text-slate-700 transition hover:border-sky-500 hover:text-sky-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-sky-400 dark:hover:text-white"
             >
               {playing ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3 ml-0.5" />}
             </button>
@@ -872,7 +938,7 @@ export function FlowMapCard({
               {timeline.map((pt) => {
                 const isCurrent = pt.year === activeYear;
                 const hPct = Math.max(12, Math.round((pt.total / maxTimelineVal) * 100));
-                const activeColor = perspective === 'origin' ? RED_ORIGIN : BLUE_ASYLUM;
+                const activeColor = perspective === 'origin' ? palette.red : palette.blue;
                 return (
                   <button
                     key={pt.year}
@@ -889,17 +955,17 @@ export function FlowMapCard({
                         style={{
                           height: `${hPct}%`,
                           background: isCurrent
-                            ? `linear-gradient(180deg, ${activeColor}, ${VIOLET_MID})`
-                            : '#242e42',
-                          opacity: isCurrent ? 1 : 0.78,
+                            ? `linear-gradient(180deg, ${activeColor}, ${palette.violet})`
+                            : palette.timelineIdle,
+                          opacity: isCurrent ? 1 : 0.85,
                         }}
                       />
                     </div>
                     <span
                       className={`mt-1 font-mono text-[9px] tabular-nums transition ${
                         isCurrent
-                          ? 'font-bold text-white'
-                          : 'text-slate-500 group-hover:text-slate-300'
+                          ? 'font-bold text-slate-900 dark:text-white'
+                          : 'text-slate-500 group-hover:text-slate-800 dark:group-hover:text-slate-300'
                       }`}
                     >
                       {String(pt.year).slice(-2)}
@@ -912,24 +978,30 @@ export function FlowMapCard({
         </div>
       )}
 
-      {/* Minimal Cartographic Scale & Legend Bar */}
-      <div className="flex flex-wrap items-center gap-4 border-t border-slate-900 bg-[#06080e] px-4 py-2 text-[10px] text-slate-400">
+      {/* Cartographic Scale & Legend Bar */}
+      <div className="flex flex-wrap items-center gap-4 border-t border-slate-200 bg-white px-4 py-2 text-[10px] text-slate-600 dark:border-slate-900 dark:bg-slate-950 dark:text-slate-400">
         <span className="inline-flex items-center gap-1.5">
-          <span className="h-2.5 w-2.5 rounded-full border-[1.5px] border-[#ff3b5c] bg-[#ff3b5c]/20" />
+          <span
+            className="h-2.5 w-2.5 rounded-full border-[1.5px]"
+            style={{ borderColor: palette.red, backgroundColor: palette.redSoft }}
+          />
           Origin
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <span className="h-2.5 w-2.5 rounded-full border-[1.5px] border-[#00d4ff] bg-[#00d4ff]/20" />
+          <span
+            className="h-2.5 w-2.5 rounded-full border-[1.5px]"
+            style={{ borderColor: palette.blue, backgroundColor: palette.blueSoft }}
+          />
           Asylum
         </span>
-        <span className="inline-flex items-center gap-2 border-l border-slate-800 pl-3">
+        <span className="inline-flex items-center gap-2 border-l border-slate-200 pl-3 dark:border-slate-800">
           <span className="text-slate-500">Flow ribbon width:</span>
           <span className="inline-flex items-center gap-1">
             <span
               className="w-4 rounded-full"
               style={{
                 height: '1.5px',
-                background: `linear-gradient(90deg, ${RED_ORIGIN}, ${VIOLET_MID}, ${BLUE_ASYLUM})`,
+                background: `linear-gradient(90deg, ${palette.red}, ${palette.violet}, ${palette.blue})`,
               }}
             />
             100K
@@ -939,7 +1011,7 @@ export function FlowMapCard({
               className="w-4 rounded-full"
               style={{
                 height: '4.5px',
-                background: `linear-gradient(90deg, ${RED_ORIGIN}, ${VIOLET_MID}, ${BLUE_ASYLUM})`,
+                background: `linear-gradient(90deg, ${palette.red}, ${palette.violet}, ${palette.blue})`,
               }}
             />
             1M
@@ -949,7 +1021,7 @@ export function FlowMapCard({
               className="w-4 rounded-full"
               style={{
                 height: '9px',
-                background: `linear-gradient(90deg, ${RED_ORIGIN}, ${VIOLET_MID}, ${BLUE_ASYLUM})`,
+                background: `linear-gradient(90deg, ${palette.red}, ${palette.violet}, ${palette.blue})`,
               }}
             />
             3M+

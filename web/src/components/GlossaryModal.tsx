@@ -37,16 +37,18 @@ export function GlossaryModal({ open, onClose }: { open: boolean; onClose: () =>
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-xl rounded-2xl border border-slate-700 bg-slate-900 p-5 shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+      <div className="w-full max-w-xl rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
         <div className="mb-4 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <BookOpen className="h-4 w-4 text-sky-400" />
-            <h2 className="text-sm font-semibold text-white">Humanitarian Terminology Guide</h2>
+            <BookOpen className="h-4 w-4 text-sky-600 dark:text-sky-400" />
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+              Humanitarian Terminology Guide
+            </h2>
           </div>
           <button
             onClick={onClose}
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+            className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
           >
             <X className="h-4 w-4" />
           </button>
@@ -54,9 +56,16 @@ export function GlossaryModal({ open, onClose }: { open: boolean; onClose: () =>
 
         <div className="space-y-3 max-h-[65vh] overflow-y-auto pr-1">
           {TERMS.map((item) => (
-            <div key={item.term} className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
-              <div className="text-xs font-semibold text-sky-300">{item.term}</div>
-              <p className="mt-1 text-xs leading-relaxed text-slate-300">{item.definition}</p>
+            <div
+              key={item.term}
+              className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950/60"
+            >
+              <div className="text-xs font-semibold text-sky-700 dark:text-sky-300">
+                {item.term}
+              </div>
+              <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                {item.definition}
+              </p>
             </div>
           ))}
         </div>

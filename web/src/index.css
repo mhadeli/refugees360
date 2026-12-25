@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
   ::-webkit-scrollbar {
@@ -9,11 +10,11 @@
     background: transparent;
   }
   ::-webkit-scrollbar-thumb {
-    background: rgba(148, 163, 184, 0.25);
+    background: rgba(148, 163, 184, 0.35);
     border-radius: 9999px;
   }
   ::-webkit-scrollbar-thumb:hover {
-    background: rgba(148, 163, 184, 0.45);
+    background: rgba(148, 163, 184, 0.55);
   }
 }
 
@@ -30,13 +31,20 @@
   margin-bottom: 0.3rem;
 }
 .prose-brief strong {
-  color: #f8fafc;
+  color: #0f172a;
   font-weight: 600;
+}
+.dark .prose-brief strong {
+  color: #f8fafc;
 }
 .prose-brief h2,
 .prose-brief h3 {
-  color: #f8fafc;
+  color: #0f172a;
   font-weight: 600;
   margin-top: 0.85rem;
   margin-bottom: 0.35rem;
+}
+.dark .prose-brief h2,
+.dark .prose-brief h3 {
+  color: #f8fafc;
 }
