@@ -36,10 +36,13 @@ pub enum Part {
     Text {
         text: String,
     },
+    Raw(Value),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FunctionCall {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     pub name: String,
     #[serde(default)]
     pub args: Value,
@@ -47,6 +50,8 @@ pub struct FunctionCall {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FunctionResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     pub name: String,
     pub response: Value,
 }
@@ -137,6 +142,10 @@ impl GeminiClient {
 
         for p in raw_parts {
             if let Some(fc) = p.get("functionCall") {
+                let id = fc
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .map(ToString::to_string);
                 let name = fc
                     .get("name")
                     .and_then(Value::as_str)
@@ -147,20 +156,22 @@ impl GeminiClient {
                     .get("thoughtSignature")
                     .and_then(Value::as_str)
                     .map(ToString::to_string);
-                let call = FunctionCall { name, args };
+                let call = FunctionCall { id, name, args };
                 function_calls.push(call.clone());
                 parts.push(Part::FunctionCall {
                     function_call: call,
                     thought_signature,
                 });
             } else if let Some(t) = p.get("text").and_then(Value::as_str) {
-                // Skip internal thought parts if flagged
                 let is_thought = p.get("thought").and_then(Value::as_bool).unwrap_or(false);
                 if !is_thought {
                     text_chunks.push(t.to_string());
                     parts.push(Part::Text {
                         text: t.to_string(),
                     });
+                } else {
+                    // Preserve thought parts (and any attached thoughtSignature) for Gemini 3.x tool turns
+                    parts.push(Part::Raw(p));
                 }
             }
         }

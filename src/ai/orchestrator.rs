@@ -37,6 +37,7 @@ pub struct Orchestrator {
 }
 
 struct ToolOutcome {
+    id: Option<String>,
     name: String,
     response_json: Value,
     visuals: Vec<VisualBlock>,
@@ -148,6 +149,7 @@ impl Orchestrator {
                 all_citations.extend(outcome.citations);
                 response_parts.push(Part::FunctionResponse {
                     function_response: FunctionResponse {
+                        id: outcome.id,
                         name: outcome.name,
                         response: outcome.response_json,
                     },
@@ -200,22 +202,27 @@ impl Orchestrator {
     pub async fn build_global_overview(&self) -> AppResult<Vec<VisualBlock>> {
         let latest = self.unhcr.fetch_latest_year().await;
         let trend_call = FunctionCall {
+            id: None,
             name: "get_population_stats".into(),
             args: json!({ "mode": "trend", "year_from": latest - 9, "year_to": latest }),
         };
         let corridors_call = FunctionCall {
+            id: None,
             name: "get_movement_corridors".into(),
             args: json!({ "year": latest, "limit": 16 }),
         };
         let origins_call = FunctionCall {
+            id: None,
             name: "get_population_stats".into(),
             args: json!({ "mode": "top_origins", "year_to": latest, "limit": 10 }),
         };
         let plans_call = FunctionCall {
+            id: None,
             name: "get_funding_and_players".into(),
             args: json!({ "year": latest }),
         };
         let news_call = FunctionCall {
+            id: None,
             name: "get_context_updates".into(),
             args: json!({ "query": "refugees", "limit": 6 }),
         };
@@ -257,6 +264,7 @@ impl Orchestrator {
     }
 
     async fn execute_tool(&self, fc: FunctionCall) -> ToolOutcome {
+        let call_id = fc.id.clone();
         let name = fc.name.clone();
         let res = match name.as_str() {
             "resolve_locations" => self.tool_resolve_locations(&fc.args).await,
@@ -270,10 +278,14 @@ impl Orchestrator {
         };
 
         match res {
-            Ok(outcome) => outcome,
+            Ok(mut outcome) => {
+                outcome.id = call_id;
+                outcome
+            }
             Err(err) => {
                 warn!(tool = %name, error = %err, "Tool execution failed");
                 ToolOutcome {
+                    id: call_id,
                     name,
                     response_json: json!({ "error": err.to_string() }),
                     visuals: vec![],
@@ -287,6 +299,7 @@ impl Orchestrator {
         let query = args.get("query").and_then(Value::as_str).unwrap_or("");
         let matches = self.db.resolve_country(query).await?;
         Ok(ToolOutcome {
+            id: None,
             name: "resolve_locations".into(),
             response_json: json!({ "query": query, "matches": matches }),
             visuals: vec![],
@@ -433,6 +446,7 @@ impl Orchestrator {
                 };
 
                 Ok(ToolOutcome {
+            id: None,
                     name: "get_population_stats".into(),
                     response_json: json!({
                         "mode": mode,
@@ -603,6 +617,7 @@ impl Orchestrator {
                 });
 
                 Ok(ToolOutcome {
+            id: None,
                     name: "get_population_stats".into(),
                     response_json: json!({
                         "scope": scope_title,
@@ -761,6 +776,7 @@ impl Orchestrator {
         });
 
         Ok(ToolOutcome {
+            id: None,
             name: "get_movement_corridors".into(),
             response_json: json!({
                 "year": year,
@@ -890,6 +906,7 @@ impl Orchestrator {
         };
 
         Ok(ToolOutcome {
+            id: None,
             name: "get_demographics".into(),
             response_json: json!({
                 "year": year,
@@ -989,6 +1006,7 @@ impl Orchestrator {
                     citation: citation.clone(),
                 };
                 Ok(ToolOutcome {
+            id: None,
                     name: "get_asylum_and_solutions".into(),
                     response_json: json!({ "dataset": dataset, "by_year": by_year }),
                     visuals: vec![chart],
@@ -1040,6 +1058,7 @@ impl Orchestrator {
                     citation: citation.clone(),
                 };
                 Ok(ToolOutcome {
+            id: None,
                     name: "get_asylum_and_solutions".into(),
                     response_json: json!({ "dataset": dataset, "by_year": by_year }),
                     visuals: vec![chart],
@@ -1074,6 +1093,7 @@ impl Orchestrator {
                     citation: citation.clone(),
                 };
                 Ok(ToolOutcome {
+            id: None,
                     name: "get_asylum_and_solutions".into(),
                     response_json: json!({ "dataset": dataset, "by_year": by_year }),
                     visuals: vec![chart],
@@ -1199,6 +1219,7 @@ impl Orchestrator {
             }
 
             return Ok(ToolOutcome {
+            id: None,
                 name: "get_funding_and_players".into(),
                 response_json: serde_json::to_value(&summary)?,
                 visuals,
@@ -1270,6 +1291,7 @@ impl Orchestrator {
         };
 
         Ok(ToolOutcome {
+            id: None,
             name: "get_funding_and_players".into(),
             response_json: json!({ "year": year, "plans": plans }),
             visuals: vec![chart, table],
@@ -1297,6 +1319,7 @@ impl Orchestrator {
         };
 
         Ok(ToolOutcome {
+            id: None,
             name: "get_context_updates".into(),
             response_json: json!({ "query": query, "updates": items }),
             visuals: vec![feed],
