@@ -58,6 +58,22 @@ pub struct PopulationRecord {
     pub returned_idps: i64,
 }
 
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct TotalOnlyRecord {
+    #[serde(default, deserialize_with = "de_flexible_i64")]
+    pub year: i64,
+    #[serde(default)]
+    pub coo_iso: Option<String>,
+    #[serde(default)]
+    pub coo_name: Option<String>,
+    #[serde(default)]
+    pub coa_iso: Option<String>,
+    #[serde(default)]
+    pub coa_name: Option<String>,
+    #[serde(default, deserialize_with = "de_flexible_i64")]
+    pub total: i64,
+}
+
 impl PopulationRecord {
     pub fn total_forcibly_displaced(&self) -> i64 {
         self.refugees + self.asylum_seekers + self.idps + self.oip
@@ -323,6 +339,20 @@ impl UnhcrClient {
         let url = self.build_url("solutions", q);
         let body = self.fetch_json_cached(&url, CACHE_TTL_RECENT).await?;
         let parsed: UnhcrListResponse<SolutionRecord> = serde_json::from_str(&body)?;
+        Ok((parsed.items, url))
+    }
+
+    pub async fn fetch_unrwa(&self, q: &UnhcrQuery) -> AppResult<(Vec<TotalOnlyRecord>, String)> {
+        let url = self.build_url("unrwa", q);
+        let body = self.fetch_json_cached(&url, CACHE_TTL_RECENT).await?;
+        let parsed: UnhcrListResponse<TotalOnlyRecord> = serde_json::from_str(&body)?;
+        Ok((parsed.items, url))
+    }
+
+    pub async fn fetch_idmc(&self, q: &UnhcrQuery) -> AppResult<(Vec<TotalOnlyRecord>, String)> {
+        let url = self.build_url("idmc", q);
+        let body = self.fetch_json_cached(&url, CACHE_TTL_RECENT).await?;
+        let parsed: UnhcrListResponse<TotalOnlyRecord> = serde_json::from_str(&body)?;
         Ok((parsed.items, url))
     }
 }

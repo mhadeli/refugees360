@@ -363,8 +363,8 @@ export default function App() {
                     Global Forced Displacement — 360° Live Snapshot
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Live data fetched by Rust directly from UNHCR Population API v1, UN OCHA FTS,
-                    and UN News feeds
+                    Live data fetched by Rust directly from UNHCR, World Bank, UN OCHA FTS,
+                    Eurostat, GDELT, and UN News feeds
                   </p>
                 </div>
                 <button

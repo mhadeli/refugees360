@@ -8,6 +8,7 @@ pub struct AppConfig {
     pub gemini_api_key: Option<String>,
     pub gemini_model: String,
     pub reliefweb_appname: Option<String>,
+    pub hdx_hapi_email: Option<String>,
 }
 
 impl AppConfig {
@@ -34,6 +35,10 @@ impl AppConfig {
             .ok()
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
+        let hdx_hapi_email = env::var("HDX_HAPI_EMAIL")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
 
         Self {
             host,
@@ -42,6 +47,7 @@ impl AppConfig {
             gemini_api_key,
             gemini_model,
             reliefweb_appname,
+            hdx_hapi_email,
         }
     }
 }

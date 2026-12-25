@@ -24,7 +24,10 @@ use tracing_subscriber::{EnvFilter, fmt};
 use crate::{
     ai::{gemini::GeminiClient, orchestrator::Orchestrator},
     config::AppConfig,
-    connectors::{context::ContextClient, fts::FtsClient, unhcr::UnhcrClient},
+    connectors::{
+        context::ContextClient, eurostat::EurostatClient, fts::FtsClient, gdelt::GdeltClient,
+        hapi::HapiClient, unhcr::UnhcrClient, worldbank::WorldBankClient,
+    },
     db::Database,
 };
 
@@ -56,6 +59,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let unhcr = UnhcrClient::new(http.clone(), db.clone());
     let fts = FtsClient::new(http.clone(), db.clone());
     let context = ContextClient::new(http.clone(), db.clone(), config.reliefweb_appname.clone());
+    let worldbank = WorldBankClient::new(http.clone(), db.clone());
+    let eurostat = EurostatClient::new(http.clone(), db.clone());
+    let gdelt = GdeltClient::new(http.clone(), db.clone());
+    let hapi = HapiClient::new(http.clone(), db.clone(), config.hdx_hapi_email.clone());
     let gemini = config
         .gemini_api_key
         .as_ref()
@@ -66,6 +73,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         unhcr,
         fts,
         context,
+        worldbank,
+        eurostat,
+        gdelt,
+        hapi,
         gemini,
     };
 

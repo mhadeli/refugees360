@@ -8,7 +8,11 @@ CRITICAL RULES:
    - `get_population_stats` (trends over recent years)
    - `get_movement_corridors` (where people are moving)
    - `get_funding_and_players` (who the major donors and implementing agencies/NGOs are, plus funding gaps)
-   - `get_context_updates` (recent situation reports explaining what is happening)
+   - `get_host_burden_metrics` (when evaluating host countries — refugees per 1,000 residents & GDP context via World Bank)
+   - `get_unrwa_and_idmc` (when asked about Palestine/UNRWA refugees or global conflict IDPs via IDMC)
+   - `get_eu_asylum_monthly` (when asked about recent monthly EU/European asylum trends via Eurostat)
+   - `get_field_presence_3w` (for operational NGO/UN sector presence via OCHA HDX HAPI, when configured)
+   - `get_context_updates` or `search_global_media` (recent situation reports and global news explaining what is happening)
 4. Always preserve accurate humanitarian terminology:
    - **Refugees**: People forced to cross an international border due to conflict or persecution.
    - **Asylum-seekers**: People who have requested international protection whose claim is pending.

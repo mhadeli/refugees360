@@ -334,7 +334,7 @@ pub fn tool_declarations() -> Value {
         },
         {
             "name": "get_context_updates",
-            "description": "Fetch latest humanitarian situation reports and news briefs from ReliefWeb / UNHCR to explain recent events and crisis drivers.",
+            "description": "Fetch latest humanitarian situation reports and news briefs from UN News / ReliefWeb to explain recent events and crisis drivers.",
             "parameters": {
                 "type": "OBJECT",
                 "properties": {
@@ -348,6 +348,105 @@ pub fn tool_declarations() -> Value {
                     }
                 },
                 "required": ["query"]
+            }
+        },
+        {
+            "name": "get_host_burden_metrics",
+            "description": "Combine UNHCR refugee hosting counts with World Bank Population & GDP per capita to rank host countries by refugees per 1,000 inhabitants and economic capacity.",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "year": {
+                        "type": "INTEGER",
+                        "description": "Target UNHCR year (defaults to latest available year)."
+                    },
+                    "countries_iso3": {
+                        "type": "ARRAY",
+                        "items": { "type": "STRING" },
+                        "description": "Optional list of ISO3 host countries to compare (e.g. ['LBN', 'JOR', 'TUR', 'TCD', 'UGA', 'DEU']). If omitted, evaluates the top 15 refugee-hosting countries globally."
+                    }
+                }
+            }
+        },
+        {
+            "name": "get_unrwa_and_idmc",
+            "description": "Fetch official UNRWA Palestine refugee statistics (/unrwa/) or IDMC conflict internal displacement statistics (/idmc/) via the UNHCR Data Finder API.",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "dataset": {
+                        "type": "STRING",
+                        "enum": ["unrwa", "idmc"],
+                        "description": "'unrwa' for Palestine refugees under UNRWA mandate, or 'idmc' for conflict-induced internally displaced persons."
+                    },
+                    "mode": {
+                        "type": "STRING",
+                        "enum": ["trend", "by_country"],
+                        "description": "'trend' for multi-year totals or 'by_country' to rank countries for a given year."
+                    },
+                    "country_iso3": {
+                        "type": "STRING",
+                        "description": "Optional ISO3 country filter (e.g. 'JOR', 'LBN', 'SYR', 'PSE', 'SDN', 'COD', 'UKR')."
+                    },
+                    "year_from": {
+                        "type": "INTEGER",
+                        "description": "Start year for trend mode (default 2015)."
+                    },
+                    "year_to": {
+                        "type": "INTEGER",
+                        "description": "Target/end year (defaults to latest available year)."
+                    }
+                },
+                "required": ["dataset"]
+            }
+        },
+        {
+            "name": "get_eu_asylum_monthly",
+            "description": "Fetch high-frequency MONTHLY first-time asylum applications in Europe from Eurostat (migr_asyappctzm) for EU-27 overall or a specific European country.",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "country_iso3": {
+                        "type": "STRING",
+                        "description": "Optional European ISO3 country code (e.g. 'DEU', 'FRA', 'ESP', 'ITA', 'GRC', 'POL', 'NLD'). Omit for EU-27 total."
+                    },
+                    "since_month": {
+                        "type": "STRING",
+                        "description": "Start month in YYYY-MM format (default '2024-01')."
+                    }
+                }
+            }
+        },
+        {
+            "name": "search_global_media",
+            "description": "Search real-time global media coverage about refugee crises, border policies, and displacement events using the GDELT 2.0 DOC API (with automatic UN News fallback).",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "query": {
+                        "type": "STRING",
+                        "description": "Topic, country, or border corridor (e.g. 'Sudan Chad border', 'Mediterranean rescues', 'EU asylum pact')."
+                    },
+                    "limit": {
+                        "type": "INTEGER",
+                        "description": "Number of articles to return (default 8)."
+                    }
+                },
+                "required": ["query"]
+            }
+        },
+        {
+            "name": "get_field_presence_3w",
+            "description": "Fetch 3W Operational Presence (Who does What, Where — active NGOs & UN agencies by sector and province) from OCHA HDX HAPI v2 (requires HDX_HAPI_EMAIL in .env; automatically falls back to OCHA FTS implementing partners if unconfigured).",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "country_iso3": {
+                        "type": "STRING",
+                        "description": "ISO3 country code (e.g. 'SDN', 'TCD', 'SYR', 'UKR', 'COD', 'ETH')."
+                    }
+                },
+                "required": ["country_iso3"]
             }
         }
     ])

@@ -16,9 +16,9 @@ import type { ChatTurnUI, ConversationSummary } from '../types';
 
 const STARTER_PROMPTS = [
   'Give me a 360° overview of the Sudan crisis: displacement stats, movement corridors, top donors & NGOs, and latest updates.',
-  'Show the top 10 refugee-hosting countries and map the biggest global movement corridors.',
-  'Compare Ukrainian and Syrian displacement trends since 2016 with asylum decisions.',
-  'Who are the major humanitarian donors and implementing agencies in Chad, and how much of the appeal is funded?',
+  'Which host countries carry the highest refugee burden per 1,000 inhabitants relative to GDP (UNHCR × World Bank)?',
+  'Show monthly EU first-time asylum applications since 2024 using Eurostat and compare top origins.',
+  'Break down UNRWA Palestine refugees and global conflict IDPs (IDMC) trends over the last decade.',
 ];
 
 interface ChatPaneProps {
@@ -161,7 +161,10 @@ export function ChatPane({
               <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
                 Every chart, movement map, table, and player profile is queried live from official{' '}
                 <strong className="text-slate-800 dark:text-slate-200">UNHCR</strong>,{' '}
-                <strong className="text-slate-800 dark:text-slate-200">UN OCHA FTS</strong>, and{' '}
+                <strong className="text-slate-800 dark:text-slate-200">World Bank</strong>,{' '}
+                <strong className="text-slate-800 dark:text-slate-200">UN OCHA FTS</strong>,{' '}
+                <strong className="text-slate-800 dark:text-slate-200">Eurostat</strong>,{' '}
+                <strong className="text-slate-800 dark:text-slate-200">GDELT</strong>, and{' '}
                 <strong className="text-slate-800 dark:text-slate-200">UN News</strong>{' '}
                 datasets—zero invented numbers.
               </p>
