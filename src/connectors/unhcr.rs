@@ -242,7 +242,7 @@ impl UnhcrClient {
 
         if let Some(coo) = &q.coo {
             if !coo.trim().is_empty() {
-                params.push(("coo".into(), coo.trim().to_uppercase()));
+                params.push(("coo".into(), iso3_to_unhcr_code(coo)));
             }
         } else if q.coo_all {
             params.push(("coo_all".into(), "true".into()));
@@ -250,7 +250,7 @@ impl UnhcrClient {
 
         if let Some(coa) = &q.coa {
             if !coa.trim().is_empty() {
-                params.push(("coa".into(), coa.trim().to_uppercase()));
+                params.push(("coa".into(), iso3_to_unhcr_code(coa)));
             }
         } else if q.coa_all {
             params.push(("coa_all".into(), "true".into()));
@@ -357,9 +357,126 @@ impl UnhcrClient {
     }
 }
 
+/// Translates standard ISO3 codes into UNHCR API's internal 3-letter country codes
+/// for the 96 countries/territories where UNHCR's `coo`/`coa` query parameter differs from ISO3.
+pub fn iso3_to_unhcr_code(iso3: &str) -> String {
+    let upper = iso3.trim().to_uppercase();
+    let mapped = match upper.as_str() {
+        "AGO" => "ANG",
+        "ARE" => "UAE",
+        "ATG" => "ANT",
+        "AUS" => "AUL",
+        "AUT" => "AUS",
+        "BFA" => "BKF",
+        "BGR" => "BUL",
+        "BHR" => "BAH",
+        "BIH" => "BSN",
+        "BLZ" => "BZE",
+        "BMU" => "BER",
+        "BRB" => "BAR",
+        "BRN" => "BRU",
+        "BTN" => "BHU",
+        "BWA" => "BOT",
+        "CAF" => "CAR",
+        "CHE" => "SWI",
+        "CHN" => "CHI",
+        "CIV" => "ICO",
+        "COG" => "COB",
+        "COM" => "COI",
+        "CPV" => "CVI",
+        "CRI" => "COS",
+        "CYM" => "CAY",
+        "DEU" => "GFR",
+        "DJI" => "DJB",
+        "DNK" => "DEN",
+        "DZA" => "ALG",
+        "EGY" => "ARE",
+        "ERI" => "ERT",
+        "ESH" => "WSH",
+        "ESP" => "SPA",
+        "FJI" => "FIJ",
+        "GIN" => "GUI",
+        "GMB" => "GAM",
+        "GNQ" => "EGU",
+        "GRC" => "GRE",
+        "GRD" => "GRN",
+        "GTM" => "GUA",
+        "GUF" => "FGU",
+        "HND" => "HON",
+        "HTI" => "HAI",
+        "IDN" => "INS",
+        "IRL" => "IRE",
+        "ISL" => "ICE",
+        "KHM" => "CAM",
+        "KNA" => "STK",
+        "KWT" => "KUW",
+        "LBN" => "LEB",
+        "LSO" => "LES",
+        "MAR" => "MOR",
+        "MDG" => "MAD",
+        "MKD" => "MCD",
+        "MLT" => "MTA",
+        "MMR" => "MYA",
+        "MRT" => "MAU",
+        "MTQ" => "MAR",
+        "MUS" => "MTS",
+        "MWI" => "MLW",
+        "MYS" => "MLS",
+        "NCL" => "FNC",
+        "NER" => "NGR",
+        "NGA" => "NIG",
+        "NLD" => "NET",
+        "NPL" => "NEP",
+        "PHL" => "PHI",
+        "PRI" => "PUE",
+        "PRK" => "KRN",
+        "PRT" => "POR",
+        "PRY" => "PAR",
+        "PSE" => "GAZ",
+        "PYF" => "FPO",
+        "ROU" => "ROM",
+        "SDN" => "SUD",
+        "SGP" => "SIN",
+        "SLB" => "SOL",
+        "SLV" => "SAL",
+        "SMR" => "SMA",
+        "SWZ" => "SWA",
+        "SYC" => "SEY",
+        "TCA" => "TCI",
+        "TCD" => "CHD",
+        "TGO" => "TOG",
+        "TLS" => "TMP",
+        "TTO" => "TRT",
+        "TZA" => "TAN",
+        "UNK" => "UKN",
+        "URY" => "URU",
+        "VGB" => "BVI",
+        "VNM" => "SRV",
+        "VUT" => "VAN",
+        "WSM" => "WES",
+        "XXA" => "STA",
+        "ZAF" => "RSA",
+        "ZMB" => "ZAM",
+        "ZWE" => "ZIM",
+        _ => return upper,
+    };
+    mapped.to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn maps_iso3_to_unhcr_internal_codes() {
+        assert_eq!(iso3_to_unhcr_code("SDN"), "SUD");
+        assert_eq!(iso3_to_unhcr_code("TCD"), "CHD");
+        assert_eq!(iso3_to_unhcr_code("DEU"), "GFR");
+        assert_eq!(iso3_to_unhcr_code("LBN"), "LEB");
+        assert_eq!(iso3_to_unhcr_code("EGY"), "ARE");
+        assert_eq!(iso3_to_unhcr_code("ARE"), "UAE");
+        assert_eq!(iso3_to_unhcr_code("UKR"), "UKR");
+    }
 
     #[test]
     fn parses_mixed_string_and_number_unhcr_payload() {

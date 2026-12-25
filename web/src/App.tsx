@@ -3,11 +3,14 @@ import {
   BookOpen,
   Compass,
   Globe2,
+  LayoutGrid,
   Layers,
   Loader2,
   Moon,
   Pin,
   RefreshCw,
+  Rows3,
+  Sparkles,
   Sun,
 } from 'lucide-react';
 
@@ -59,6 +62,7 @@ export default function App() {
 
   const [pinned, setPinned] = useState<PinnedVisualRecord[]>([]);
   const [activeTab, setActiveTab] = useState<CanvasTab>('global');
+  const [briefingGrid, setBriefingGrid] = useState<'single' | 'two_col'>('single');
   const [glossaryOpen, setGlossaryOpen] = useState(false);
 
   const [chatLoading, setChatLoading] = useState(false);
@@ -334,23 +338,84 @@ export default function App() {
         {/* Right: Interactive 360° Visual Canvas (8 cols) */}
         <div className="min-h-0 overflow-y-auto bg-slate-100/80 p-5 dark:bg-[radial-gradient(ellipse_at_top,_rgba(14,165,233,0.08),_transparent_55%)] lg:col-span-8 xl:col-span-8">
           {activeTab === 'briefing' && (
-            <div className="mx-auto max-w-5xl space-y-5">
+            <div className="mx-auto max-w-6xl space-y-5">
+              {/* Active Briefing Studio Bar: Layout Switch + Quick Custom Visual Launchers */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white/90 px-3.5 py-2.5 shadow-xs dark:border-slate-800 dark:bg-slate-900/70">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-500 mr-1">
+                    <Sparkles className="h-3 w-3 text-red-500" />
+                    Quick Visuals
+                  </span>
+                  {[
+                    ['Population Pyramid', 'Show a Gender, Sex, and Age Population Pyramid of global refugees for the latest available year'],
+                    ['World Choropleth', 'Show a world choropleth map of top refugee-hosting countries in 2026'],
+                    ['Compare Top 4 Crises', 'Compare Venezuela, Ukraine, Syria, and Sudan displacement trends from 2016 to 2026 on one chart'],
+                    ['Origin Treemap', 'Show a proportional treemap of the top 15 refugee origin countries in 2026'],
+                  ].map(([label, prompt]) => (
+                    <button
+                      key={label}
+                      disabled={chatLoading}
+                      onClick={() => handleSend(prompt)}
+                      className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 transition hover:border-red-500/60 hover:text-red-600 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950/70 dark:text-slate-300 dark:hover:border-red-400/60 dark:hover:text-red-300"
+                    >
+                      + {label}
+                    </button>
+                  ))}
+                </div>
+
+                {briefingVisuals.length > 1 && (
+                  <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 dark:border-slate-700 dark:bg-slate-950">
+                    <button
+                      onClick={() => setBriefingGrid('single')}
+                      title="Single-column editorial layout"
+                      className={`rounded-md p-1.5 transition ${
+                        briefingGrid === 'single'
+                          ? 'bg-slate-900 text-white dark:bg-slate-700'
+                          : 'text-slate-500 hover:text-slate-900 dark:text-slate-400'
+                      }`}
+                    >
+                      <Rows3 className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      onClick={() => setBriefingGrid('two_col')}
+                      title="2-column comparison grid"
+                      className={`rounded-md p-1.5 transition ${
+                        briefingGrid === 'two_col'
+                          ? 'bg-slate-900 text-white dark:bg-slate-700'
+                          : 'text-slate-500 hover:text-slate-900 dark:text-slate-400'
+                      }`}
+                    >
+                      <LayoutGrid className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
+
               {briefingVisuals.length === 0 ? (
-                <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white/70 py-20 text-center dark:border-slate-800 dark:bg-slate-900/30">
+                <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white/70 py-16 text-center dark:border-slate-800 dark:bg-slate-900/30">
                   <Layers className="h-8 w-8 text-slate-400 dark:text-slate-600" />
                   <h3 className="mt-3 text-sm font-semibold text-slate-800 dark:text-slate-200">
-                    Your custom visual canvas is ready
+                    Interactive Custom Visual Studio
                   </h3>
                   <p className="mt-1 max-w-md text-xs text-slate-500 dark:text-slate-400">
-                    Ask a question in the chat on the left—Refugee360 will query UNHCR, OCHA FTS,
-                    and field briefs in parallel and render interactive charts, flow maps, tables,
-                    and player profiles here.
+                    Ask for any chart type in the chat—<strong>Population Pyramids</strong>,{' '}
+                    <strong>World Choropleths</strong>, <strong>Treemaps</strong>,{' '}
+                    <strong>Multi-Country Comparisons</strong>, <strong>Flow Maps</strong>,{' '}
+                    <strong>Funding Sankeys</strong>—or click a Quick Visual button above.
                   </p>
                 </div>
               ) : (
-                briefingVisuals.map((block) => (
-                  <VisualRenderer key={block.id} block={block} theme={theme} onPin={handlePin} />
-                ))
+                <div
+                  className={
+                    briefingGrid === 'two_col'
+                      ? 'grid grid-cols-1 gap-5 xl:grid-cols-2'
+                      : 'space-y-5'
+                  }
+                >
+                  {briefingVisuals.map((block) => (
+                    <VisualRenderer key={block.id} block={block} theme={theme} onPin={handlePin} />
+                  ))}
+                </div>
               )}
             </div>
           )}

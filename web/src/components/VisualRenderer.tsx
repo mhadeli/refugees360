@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type * as echarts from 'echarts';
 import {
   ArrowRight,
   Building2,
   ExternalLink,
+  ImageDown,
   Newspaper,
   Pin,
   PinOff,
@@ -13,9 +14,10 @@ import {
 
 import type { SourceCitation, TableColumn, VisualBlock } from '../types';
 import { formatCompact, formatNumber } from '../lib/api';
-import { EChartBox } from './EChartBox';
+import { EChartBox, downloadChartPng } from './EChartBox';
 import { FlowMapCard } from './FlowMapCard';
 import { DataTableCard } from './DataTableCard';
+import { ChoroplethMapView, PopulationPyramidView, TreemapView } from './RichVisuals';
 
 interface VisualRendererProps {
   block: VisualBlock;
@@ -237,18 +239,34 @@ function StandardChart({
   block,
   theme,
   showTable,
+  onChartReady,
 }: {
   block: Extract<VisualBlock, { type: 'chart' }>;
   theme: 'dark' | 'light';
   showTable: boolean;
+  onChartReady?: (chart: echarts.ECharts | null) => void;
 }) {
   const isDark = theme === 'dark';
+  const [viewOverride, setViewOverride] = useState<'default' | 'alt'>('default');
+
+  const canToggleLineArea = block.chart_type === 'line' || block.chart_type === 'area';
+  const canToggleBarTreemap = block.chart_type === 'horizontal_bar';
+
+  const effectiveType =
+    canToggleLineArea && viewOverride === 'alt'
+      ? block.chart_type === 'line'
+        ? 'area'
+        : 'line'
+      : canToggleBarTreemap && viewOverride === 'alt'
+        ? 'treemap'
+        : block.chart_type;
 
   const option = useMemo<echarts.EChartsCoreOption>(() => {
-    const horizontal = block.chart_type === 'horizontal_bar';
-    const isArea = block.chart_type === 'area';
-    const isLine = block.chart_type === 'line' || isArea;
-    const isPie = block.chart_type === 'pie';
+    const horizontal = effectiveType === 'horizontal_bar';
+    const isArea = effectiveType === 'area';
+    const isLine = effectiveType === 'line' || isArea;
+    const isPie = effectiveType === 'pie';
+    const isTreemap = effectiveType === 'treemap';
     const useDirect = Boolean(block.direct_labels);
 
     const tooltipBg = isDark ? 'rgba(15, 23, 42, 0.96)' : 'rgba(255, 255, 255, 0.98)';
@@ -258,6 +276,58 @@ function StandardChart({
     const axisLabel = isDark ? '#e2e8f0' : '#1e293b';
     const axisLine = isDark ? '#334155' : '#cbd5e1';
     const splitLine = isDark ? 'rgba(148, 163, 184, 0.10)' : 'rgba(15, 23, 42, 0.08)';
+
+    if (isTreemap) {
+      const palette = isDark
+        ? ['#dc2626', '#b91c1c', '#0284c7', '#0369a1', '#334155', '#475569', '#1e293b']
+        : ['#dc2626', '#ef4444', '#0284c7', '#0ea5e9', '#475569', '#64748b', '#94a3b8'];
+      const items = block.categories.map((cat, idx) => ({
+        name: cat,
+        value: block.series.reduce((sum, s) => sum + (s.data[idx] ?? 0), 0),
+      }));
+      const total = Math.max(
+        items.reduce((s, i) => s + i.value, 0),
+        1,
+      );
+      return {
+        backgroundColor: 'transparent',
+        tooltip: {
+          backgroundColor: tooltipBg,
+          borderColor: tooltipBorder,
+          textStyle: { color: tooltipText, fontSize: 12 },
+          formatter: (p: { name: string; value: number }) =>
+            `<b>${p.name}</b><br/>${formatCompact(p.value ?? 0, block.unit)} (${(((p.value ?? 0) / total) * 100).toFixed(1)}%)`,
+        },
+        series: [
+          {
+            type: 'treemap',
+            roam: false,
+            nodeClick: false,
+            breadcrumb: { show: false },
+            width: '100%',
+            height: '100%',
+            itemStyle: {
+              borderColor: isDark ? '#0f172a' : '#ffffff',
+              borderWidth: 2,
+              gapWidth: 2,
+              borderRadius: 4,
+            },
+            label: {
+              show: true,
+              color: '#ffffff',
+              fontSize: 11.5,
+              fontWeight: 600,
+              formatter: (p: { name: string; value: number }) =>
+                `${p.name}\n${formatCompact(p.value, block.unit)}`,
+            },
+            data: items.map((it, idx) => ({
+              ...it,
+              itemStyle: { color: palette[Math.min(idx, palette.length - 1)] },
+            })),
+          },
+        ],
+      };
+    }
 
     if (isPie) {
       const first = block.series[0];
@@ -448,12 +518,12 @@ function StandardChart({
         };
       }),
     };
-  }, [block, isDark]);
+  }, [block, effectiveType, isDark]);
 
   const dynamicHeight =
-    block.chart_type === 'horizontal_bar'
+    effectiveType === 'horizontal_bar'
       ? Math.max(290, block.categories.length * 32 + 52)
-      : 340;
+      : 350;
 
   if (showTable) {
     const cols: TableColumn[] = [
@@ -479,7 +549,37 @@ function StandardChart({
     return <DataTableCard title={block.title} columns={cols} rows={rows} />;
   }
 
-  return <EChartBox option={option} height={dynamicHeight} />;
+  return (
+    <div>
+      {(canToggleLineArea || canToggleBarTreemap) && (
+        <div className="mb-2 flex justify-end">
+          <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[10.5px] dark:border-slate-700 dark:bg-slate-900">
+            <button
+              onClick={() => setViewOverride('default')}
+              className={`rounded-md px-2 py-0.5 font-medium transition ${
+                viewOverride === 'default'
+                  ? 'bg-slate-900 text-white dark:bg-slate-700'
+                  : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+              }`}
+            >
+              {canToggleBarTreemap ? 'Bars' : block.chart_type === 'line' ? 'Lines' : 'Area'}
+            </button>
+            <button
+              onClick={() => setViewOverride('alt')}
+              className={`rounded-md px-2 py-0.5 font-medium transition ${
+                viewOverride === 'alt'
+                  ? 'bg-slate-900 text-white dark:bg-slate-700'
+                  : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+              }`}
+            >
+              {canToggleBarTreemap ? 'Treemap' : block.chart_type === 'line' ? 'Area' : 'Lines'}
+            </button>
+          </div>
+        </div>
+      )}
+      <EChartBox option={option} height={dynamicHeight} onChartReady={onChartReady} />
+    </div>
+  );
 }
 
 /** ACT III: Host Capacity Paradox Quadrant Matrix (Log GDP/cap vs Displaced per 1,000 Residents) */
@@ -893,6 +993,19 @@ export function VisualRenderer({
   isPinnedView,
 }: VisualRendererProps) {
   const [showTable, setShowTable] = useState(false);
+  const chartInstRef = useRef<echarts.ECharts | null>(null);
+  const isDark = theme === 'dark';
+
+  const pngBtn = !showTable ? (
+    <button
+      onClick={() => downloadChartPng(chartInstRef.current, 'title' in block ? block.title : 'chart', isDark)}
+      title="Download 2× PNG image"
+      className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2 py-1 text-[10px] font-medium text-slate-600 transition hover:border-sky-500/60 hover:text-sky-600 dark:border-slate-700 dark:bg-slate-950/70 dark:text-slate-300 dark:hover:text-sky-300"
+    >
+      <ImageDown className="h-3 w-3" />
+      PNG
+    </button>
+  ) : null;
 
   const tableToggleBtn = (
     <button
@@ -915,6 +1028,51 @@ export function VisualRenderer({
   const handlePin = onPin ? () => onPin(block.title, block) : undefined;
 
   switch (block.type) {
+    case 'population_pyramid':
+      return (
+        <CardFrame
+          actLabel={block.act_label}
+          title={block.title}
+          subtitle={block.subtitle}
+          citation={block.citation}
+          onPin={handlePin}
+          onUnpin={onUnpin}
+          isPinnedView={isPinnedView}
+        >
+          <PopulationPyramidView block={block} theme={theme} />
+        </CardFrame>
+      );
+
+    case 'treemap':
+      return (
+        <CardFrame
+          actLabel={block.act_label}
+          title={block.title}
+          subtitle={block.subtitle}
+          citation={block.citation}
+          onPin={handlePin}
+          onUnpin={onUnpin}
+          isPinnedView={isPinnedView}
+        >
+          <TreemapView block={block} theme={theme} />
+        </CardFrame>
+      );
+
+    case 'choropleth_map':
+      return (
+        <CardFrame
+          actLabel={block.act_label}
+          title={block.title}
+          subtitle={block.subtitle}
+          citation={block.citation}
+          onPin={handlePin}
+          onUnpin={onUnpin}
+          isPinnedView={isPinnedView}
+        >
+          <ChoroplethMapView block={block} theme={theme} />
+        </CardFrame>
+      );
+
     case 'kpi_strip':
       return (
         <CardFrame
@@ -972,9 +1130,21 @@ export function VisualRenderer({
           onPin={handlePin}
           onUnpin={onUnpin}
           isPinnedView={isPinnedView}
-          headerActions={tableToggleBtn}
+          headerActions={
+            <>
+              {pngBtn}
+              {tableToggleBtn}
+            </>
+          }
         >
-          <StandardChart block={block} theme={theme} showTable={showTable} />
+          <StandardChart
+            block={block}
+            theme={theme}
+            showTable={showTable}
+            onChartReady={(c) => {
+              chartInstRef.current = c;
+            }}
+          />
         </CardFrame>
       );
 

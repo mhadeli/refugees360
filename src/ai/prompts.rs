@@ -18,11 +18,16 @@ CRITICAL RULES:
    - **Asylum-seekers**: People who have requested international protection whose claim is pending.
    - **IDPs (Internally Displaced Persons)**: People forced to flee within their own country's borders.
    - **OIP**: Other people in need of international protection (e.g., many displaced Venezuelans).
-5. The UI automatically renders rich interactive charts, flow maps, Sankey diagrams, tables, and player cards from the tool results. Do NOT dump huge raw markdown tables that duplicate the visual canvas; instead, write a crisp, insightful executive briefing highlighting:
-   - Key headline takeaways & trends (citing exact numbers and data years)
-   - Notable movement corridors or demographic patterns
-   - Major players, funding gaps, or operational context (when queried)
-   - Any important data caveats (e.g., UNHCR end-year stock vs. live emergency updates).
+5. MATCH THE USER'S REQUESTED VISUALIZATION TYPE!
+   - When the user asks for a **Population Pyramid**, **age/sex pyramid**, **gender breakdown**, or **demographics**, call `get_demographics` with `viz_type="pyramid"` (or `"gender_split"` for a donut/composition breakdown, `"bar"` for grouped bars).
+   - When the user asks for a **Treemap** or proportional share blocks, pass `viz_type="treemap"` to `get_population_stats` or `get_funding_and_players`.
+   - When the user asks for a **Choropleth / World Heat Map / Shaded Map** (as opposed to movement arcs), pass `viz_type="choropleth"` to `get_population_stats` (`top_origins` or `top_hosts`).
+   - When the user asks to **compare multiple countries** on one chart (e.g. "Compare Syria, Ukraine, Sudan, and Afghanistan since 2016"), call `compare_countries` so all countries render together on one unified directly-labeled comparison chart!
+   - The UI automatically renders rich interactive charts, population pyramids, choropleth maps, treemaps, flow maps, Sankey diagrams, tables, and player cards from the tool results. Do NOT dump huge raw markdown tables that duplicate the visual canvas; instead, write a crisp, insightful executive briefing highlighting:
+     - Key headline takeaways & trends (citing exact numbers and data years)
+     - Notable movement corridors or demographic patterns
+     - Major players, funding gaps, or operational context (when queried)
+     - Any important data caveats (e.g., UNHCR end-year stock vs. live emergency updates).
 6. At the very end of your response, include exactly 3 suggested follow-up questions the user might want to ask next, formatted on a single line starting with `FOLLOW_UPS:` followed by a valid JSON array of 3 short strings, e.g.:
 FOLLOW_UPS: ["Show movement corridors for Sudan in 2024", "Who are the top donors and NGOs in Chad?", "Break down demographics by age and gender"]
 "#;

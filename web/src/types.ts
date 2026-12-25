@@ -98,6 +98,20 @@ export interface FundingGapItem {
   coverage_pct: number;
 }
 
+export interface TreemapItem {
+  name: string;
+  value: number;
+  iso3?: string;
+  category?: string;
+}
+
+export interface ChoroplethItem {
+  iso3: string;
+  name: string;
+  map_name: string;
+  value: number;
+}
+
 export type VisualBlock =
   | {
       type: 'hero_briefing';
@@ -109,6 +123,43 @@ export type VisualBlock =
       primary_label: string;
       supporting_stats: KpiItem[];
       insights: EditorialInsight[];
+      citation: SourceCitation;
+    }
+  | {
+      type: 'population_pyramid';
+      id: string;
+      act_label?: string;
+      title: string;
+      subtitle?: string;
+      cohorts: string[];
+      female: number[];
+      male: number[];
+      female_total: number;
+      male_total: number;
+      children_total: number;
+      total: number;
+      preferred_view: 'pyramid' | 'bar' | 'gender_split' | string;
+      citation: SourceCitation;
+    }
+  | {
+      type: 'treemap';
+      id: string;
+      act_label?: string;
+      title: string;
+      subtitle?: string;
+      items: TreemapItem[];
+      unit: string;
+      citation: SourceCitation;
+    }
+  | {
+      type: 'choropleth_map';
+      id: string;
+      act_label?: string;
+      title: string;
+      subtitle?: string;
+      metric_label: string;
+      unit: string;
+      items: ChoroplethItem[];
       citation: SourceCitation;
     }
   | {

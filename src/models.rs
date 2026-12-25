@@ -142,6 +142,24 @@ pub struct FundingGapItem {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TreemapItem {
+    pub name: String,
+    pub value: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub iso3: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChoroplethItem {
+    pub iso3: String,
+    pub name: String,
+    pub map_name: String,
+    pub value: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum VisualBlock {
     HeroBriefing {
@@ -153,6 +171,43 @@ pub enum VisualBlock {
         primary_label: String,
         supporting_stats: Vec<KpiItem>,
         insights: Vec<EditorialInsight>,
+        citation: SourceCitation,
+    },
+    PopulationPyramid {
+        id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        act_label: Option<String>,
+        title: String,
+        subtitle: Option<String>,
+        cohorts: Vec<String>,
+        female: Vec<i64>,
+        male: Vec<i64>,
+        female_total: i64,
+        male_total: i64,
+        children_total: i64,
+        total: i64,
+        preferred_view: String, // "pyramid" | "bar" | "gender_split"
+        citation: SourceCitation,
+    },
+    Treemap {
+        id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        act_label: Option<String>,
+        title: String,
+        subtitle: Option<String>,
+        items: Vec<TreemapItem>,
+        unit: String,
+        citation: SourceCitation,
+    },
+    ChoroplethMap {
+        id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        act_label: Option<String>,
+        title: String,
+        subtitle: Option<String>,
+        metric_label: String,
+        unit: String,
+        items: Vec<ChoroplethItem>,
         citation: SourceCitation,
     },
     KpiStrip {

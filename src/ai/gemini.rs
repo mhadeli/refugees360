@@ -232,10 +232,48 @@ pub fn tool_declarations() -> Value {
                     },
                     "limit": {
                         "type": "INTEGER",
-                        "description": "Max rows for rankings (default 12)."
+                        "description": "Max rows for rankings (default 12; use up to 40 for choropleth maps)."
+                    },
+                    "viz_type": {
+                        "type": "STRING",
+                        "enum": ["auto", "bar", "treemap", "choropleth", "line", "area"],
+                        "description": "Preferred visual format requested by the user. Use 'choropleth' for a shaded world heat map, 'treemap' for proportional share blocks, 'line'/'area' for trends, or 'auto'."
                     }
                 },
                 "required": ["mode"]
+            }
+        },
+        {
+            "name": "compare_countries",
+            "description": "Compare multi-year displacement trends of 2 to 6 countries side-by-side on ONE unified directly-labeled line chart (e.g. comparing Syria, Ukraine, Sudan, and Afghanistan from 2015 to 2026).",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "countries_iso3": {
+                        "type": "ARRAY",
+                        "items": { "type": "STRING" },
+                        "description": "List of 2 to 6 ISO3 country codes to compare (e.g. ['SYR', 'UKR', 'SDN', 'AFG'])."
+                    },
+                    "role": {
+                        "type": "STRING",
+                        "enum": ["origin", "host"],
+                        "description": "'origin' to compare countries people fled from, or 'host' to compare asylum/hosting countries (default 'origin')."
+                    },
+                    "metric": {
+                        "type": "STRING",
+                        "enum": ["cross_border", "refugees", "asylum_seekers", "idps", "total"],
+                        "description": "Which metric to plot (default 'cross_border' = refugees + asylum_seekers + OIP)."
+                    },
+                    "year_from": {
+                        "type": "INTEGER",
+                        "description": "Start year (default 2015)."
+                    },
+                    "year_to": {
+                        "type": "INTEGER",
+                        "description": "End year (defaults to latest available UNHCR year)."
+                    }
+                },
+                "required": ["countries_iso3"]
             }
         },
         {
@@ -265,7 +303,7 @@ pub fn tool_declarations() -> Value {
         },
         {
             "name": "get_demographics",
-            "description": "Fetch UNHCR demographic breakdown by age cohorts (0-4, 5-11, 12-17, 18-59, 60+) and gender (Female vs Male).",
+            "description": "Fetch UNHCR demographic breakdown by age cohorts (0-4, 5-11, 12-17, 18-59, 60+) and gender (Female vs Male). Renders a true mirrored Population Pyramid by default, or grouped bar / gender donut when requested.",
             "parameters": {
                 "type": "OBJECT",
                 "properties": {
@@ -280,6 +318,11 @@ pub fn tool_declarations() -> Value {
                     "year": {
                         "type": "INTEGER",
                         "description": "Target year (defaults to latest available year)."
+                    },
+                    "viz_type": {
+                        "type": "STRING",
+                        "enum": ["pyramid", "bar", "gender_split"],
+                        "description": "Preferred visualization: 'pyramid' (default mirrored Female/Male Population Pyramid), 'bar' (grouped bars), or 'gender_split' (gender & youth donut)."
                     }
                 }
             }
@@ -328,6 +371,11 @@ pub fn tool_declarations() -> Value {
                     "year": {
                         "type": "INTEGER",
                         "description": "Funding year (e.g. 2024 or 2025). Defaults to 2025."
+                    },
+                    "viz_type": {
+                        "type": "STRING",
+                        "enum": ["auto", "treemap", "sankey"],
+                        "description": "Optional preferred visual: 'treemap' for proportional donor/agency share blocks, 'sankey' for donor-to-agency flows, or 'auto'."
                     }
                 }
             }

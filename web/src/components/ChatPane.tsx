@@ -15,10 +15,10 @@ import {
 import type { ChatTurnUI, ConversationSummary } from '../types';
 
 const STARTER_PROMPTS = [
-  'Give me a 360° overview of the Sudan crisis: displacement stats, movement corridors, top donors & NGOs, and latest updates.',
-  'Which host countries carry the highest refugee burden per 1,000 inhabitants relative to GDP (UNHCR × World Bank)?',
-  'Show monthly EU first-time asylum applications since 2024 using Eurostat and compare top origins.',
-  'Break down UNRWA Palestine refugees and global conflict IDPs (IDMC) trends over the last decade.',
+  'Show a Gender, Sex, and Age Population Pyramid for Sudanese refugees (latest available year).',
+  'Compare Venezuela, Ukraine, Syria, and Sudan displacement trends from 2016 to 2026 on one chart.',
+  'Show a world choropleth map of top refugee-hosting countries and highlight per-capita host burden.',
+  'Give me a 360° briefing on Chad: movement corridors, funding treemap, top donors & NGOs, and field briefs.',
 ];
 
 interface ChatPaneProps {

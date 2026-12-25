@@ -26,9 +26,9 @@ use crate::{
     },
     error::{AppError, AppResult},
     models::{
-        ChartAnnotation, ChartSeries, ChatStreamEvent, EditorialInsight, EntityCard, FlowArc,
-        FundingGapItem, KpiItem, SankeyLink, SankeyNode, ScatterPoint, SourceCitation,
-        TableColumn, VisualBlock,
+        ChartAnnotation, ChartSeries, ChatStreamEvent, ChoroplethItem, EditorialInsight,
+        EntityCard, FlowArc, FundingGapItem, KpiItem, SankeyLink, SankeyNode, ScatterPoint,
+        SourceCitation, TableColumn, TreemapItem, VisualBlock,
     },
 };
 
@@ -680,6 +680,7 @@ impl Orchestrator {
         let res = match name.as_str() {
             "resolve_locations" => self.tool_resolve_locations(&fc.args).await,
             "get_population_stats" => self.tool_population_stats(&fc.args).await,
+            "compare_countries" => self.tool_compare_countries(&fc.args).await,
             "get_movement_corridors" => self.tool_movement_corridors(&fc.args).await,
             "get_demographics" => self.tool_demographics(&fc.args).await,
             "get_asylum_and_solutions" => self.tool_asylum_and_solutions(&fc.args).await,
@@ -734,6 +735,10 @@ impl Orchestrator {
             .and_then(Value::as_i64)
             .unwrap_or((year_to - 9).max(1951));
         let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(12) as usize;
+        let viz_type = args
+            .get("viz_type")
+            .and_then(Value::as_str)
+            .unwrap_or("auto");
 
         match mode {
             "top_origins" | "top_hosts" => {
@@ -781,7 +786,16 @@ impl Orchestrator {
                     .filter(|x| x.6 > 0)
                     .collect();
                 ranked.sort_by(|a, b| b.6.cmp(&a.6));
-                ranked.truncate(limit.clamp(3, 25));
+
+                let full_count = ranked.len();
+                let top_cap = if viz_type == "choropleth" {
+                    full_count.min(180)
+                } else if viz_type == "treemap" {
+                    limit.clamp(8, 25)
+                } else {
+                    limit.clamp(3, 25)
+                };
+                ranked.truncate(top_cap);
 
                 let scope_label = match (&coo, &coa) {
                     (Some(o), _) if !by_origin => format!("Host Countries for {}", label_iso(o)),
@@ -797,47 +811,107 @@ impl Orchestrator {
                     url,
                 };
 
-                let categories: Vec<String> = ranked.iter().map(|r| r.1.clone()).collect();
-                let chart = VisualBlock::Chart {
-                    id: Uuid::new_v4().to_string(),
-                    act_label: None,
-                    title: format!("{scope_label} ({year_to})"),
-                    subtitle: Some("Stacked breakdown: Refugees, Asylum-Seekers, and Other People in Need of International Protection".into()),
-                    chart_type: "horizontal_bar".into(),
-                    categories,
-                    series: vec![
-                        ChartSeries {
-                            name: "Refugees".into(),
-                            data: ranked.iter().map(|r| r.2 as f64).collect(),
-                            stack: Some("total".into()),
-                            color: Some("#dc2626".into()),
+                let leader_title = if let Some(top1) = ranked.first() {
+                    format!(
+                        "{} leads {scope_label} at {} ({year_to})",
+                        clean_country_name(&top1.1),
+                        format_compact(top1.6)
+                    )
+                } else {
+                    format!("{scope_label} ({year_to})")
+                };
+
+                let primary_visual = match viz_type {
+                    "choropleth" => VisualBlock::ChoroplethMap {
+                        id: Uuid::new_v4().to_string(),
+                        act_label: None,
+                        title: leader_title,
+                        subtitle: Some(format!(
+                            "World choropleth across {} countries ({year_to}) — Refugees + Asylum-Seekers + OIP",
+                            ranked.len()
+                        )),
+                        metric_label: if by_origin {
+                            "Displaced from Origin".into()
+                        } else {
+                            "Displaced Hosted".into()
                         },
-                        ChartSeries {
-                            name: "Asylum-Seekers".into(),
-                            data: ranked.iter().map(|r| r.3 as f64).collect(),
-                            stack: Some("total".into()),
-                            color: Some("#64748b".into()),
-                        },
-                        ChartSeries {
-                            name: "Other in Need (OIP)".into(),
-                            data: ranked.iter().map(|r| r.4 as f64).collect(),
-                            stack: Some("total".into()),
-                            color: Some("#94a3b8".into()),
-                        },
-                    ],
-                    unit: "people".into(),
-                    annotations: vec![],
-                    direct_labels: true,
-                    citation: citation.clone(),
+                        unit: "people".into(),
+                        items: ranked
+                            .iter()
+                            .map(|r| ChoroplethItem {
+                                iso3: r.0.clone(),
+                                name: clean_country_name(&r.1),
+                                map_name: iso3_to_world_atlas_name(&r.0, &r.1),
+                                value: r.6 as f64,
+                            })
+                            .collect(),
+                        citation: citation.clone(),
+                    },
+                    "treemap" => VisualBlock::Treemap {
+                        id: Uuid::new_v4().to_string(),
+                        act_label: None,
+                        title: leader_title,
+                        subtitle: Some("Proportional area share — Refugees + Asylum-Seekers + OIP".into()),
+                        items: ranked
+                            .iter()
+                            .map(|r| TreemapItem {
+                                name: clean_country_name(&r.1),
+                                value: r.6 as f64,
+                                iso3: Some(r.0.clone()),
+                                category: None,
+                            })
+                            .collect(),
+                        unit: "people".into(),
+                        citation: citation.clone(),
+                    },
+                    _ => {
+                        let categories: Vec<String> = ranked
+                            .iter()
+                            .map(|r| clean_country_name(&r.1))
+                            .collect();
+                        VisualBlock::Chart {
+                            id: Uuid::new_v4().to_string(),
+                            act_label: None,
+                            title: leader_title,
+                            subtitle: Some("Stacked breakdown: Refugees, Asylum-Seekers, and Other People in Need of International Protection".into()),
+                            chart_type: "horizontal_bar".into(),
+                            categories,
+                            series: vec![
+                                ChartSeries {
+                                    name: "Refugees".into(),
+                                    data: ranked.iter().map(|r| r.2 as f64).collect(),
+                                    stack: Some("total".into()),
+                                    color: Some("#dc2626".into()),
+                                },
+                                ChartSeries {
+                                    name: "Asylum-Seekers".into(),
+                                    data: ranked.iter().map(|r| r.3 as f64).collect(),
+                                    stack: Some("total".into()),
+                                    color: Some("#64748b".into()),
+                                },
+                                ChartSeries {
+                                    name: "Other in Need (OIP)".into(),
+                                    data: ranked.iter().map(|r| r.4 as f64).collect(),
+                                    stack: Some("total".into()),
+                                    color: Some("#94a3b8".into()),
+                                },
+                            ],
+                            unit: "people".into(),
+                            annotations: vec![],
+                            direct_labels: true,
+                            citation: citation.clone(),
+                        }
+                    }
                 };
 
                 let rows: Vec<Map<String, Value>> = ranked
                     .iter()
+                    .take(25)
                     .enumerate()
                     .map(|(idx, r)| {
                         let mut m = Map::new();
                         m.insert("rank".into(), json!(idx + 1));
-                        m.insert("country".into(), json!(r.1));
+                        m.insert("country".into(), json!(clean_country_name(&r.1)));
                         m.insert("iso3".into(), json!(r.0));
                         m.insert("refugees".into(), json!(r.2));
                         m.insert("asylum_seekers".into(), json!(r.3));
@@ -847,32 +921,16 @@ impl Orchestrator {
                     })
                     .collect();
 
-                let table = VisualBlock::Table {
-                    id: Uuid::new_v4().to_string(),
-                    title: format!("{scope_label} — Data Table ({year_to})"),
-                    subtitle: Some("Sorted by total cross-border displaced population".into()),
-                    columns: vec![
-                        TableColumn { key: "rank".into(), label: "#".into(), align: "right".into(), format: "number".into() },
-                        TableColumn { key: "country".into(), label: "Country".into(), align: "left".into(), format: "text".into() },
-                        TableColumn { key: "iso3".into(), label: "ISO3".into(), align: "left".into(), format: "text".into() },
-                        TableColumn { key: "refugees".into(), label: "Refugees".into(), align: "right".into(), format: "number".into() },
-                        TableColumn { key: "asylum_seekers".into(), label: "Asylum-Seekers".into(), align: "right".into(), format: "number".into() },
-                        TableColumn { key: "oip".into(), label: "OIP".into(), align: "right".into(), format: "number".into() },
-                        TableColumn { key: "total".into(), label: "Total".into(), align: "right".into(), format: "number".into() },
-                    ],
-                    rows: rows.clone(),
-                    citation: citation.clone(),
-                };
-
                 Ok(ToolOutcome {
-            id: None,
+                    id: None,
                     name: "get_population_stats".into(),
                     response_json: json!({
                         "mode": mode,
                         "year": year_to,
+                        "viz_type": viz_type,
                         "rankings": rows
                     }),
-                    visuals: vec![chart, table],
+                    visuals: vec![primary_visual],
                     citations: vec![citation],
                 })
             }
@@ -1218,16 +1276,49 @@ impl Orchestrator {
         let latest = self.unhcr.fetch_latest_year().await;
         let coo = clean_iso(args.get("coo_iso3"));
         let coa = clean_iso(args.get("coa_iso3"));
-        let year = args.get("year").and_then(Value::as_i64).unwrap_or(latest);
+        let requested_year = args.get("year").and_then(Value::as_i64).unwrap_or(latest);
+        let viz_type = args
+            .get("viz_type")
+            .and_then(Value::as_str)
+            .unwrap_or("pyramid");
 
-        let q = UnhcrQuery {
-            coo: coo.clone(),
-            coa: coa.clone(),
-            year: Some(year),
-            limit: 2000,
-            ..Default::default()
-        };
-        let (records, url) = self.unhcr.fetch_demographics(&q).await?;
+        // UNHCR often publishes annual demographics later than population totals;
+        // automatically fall back to the latest published year with non-zero age/sex data.
+        let mut effective_year = requested_year;
+        let mut records = Vec::new();
+        let mut url = String::new();
+        for offset in 0..=3i64 {
+            let candidate_year = (requested_year - offset).max(2001);
+            let q = UnhcrQuery {
+                coo: coo.clone(),
+                coa: coa.clone(),
+                year: Some(candidate_year),
+                limit: 2000,
+                ..Default::default()
+            };
+            let (recs, u) = self.unhcr.fetch_demographics(&q).await?;
+            let cohort_sum: i64 = recs
+                .iter()
+                .map(|r| {
+                    r.f_0_4
+                        + r.f_5_11
+                        + r.f_12_17
+                        + r.f_18_59
+                        + r.f_60
+                        + r.m_0_4
+                        + r.m_5_11
+                        + r.m_12_17
+                        + r.m_18_59
+                        + r.m_60
+                })
+                .sum();
+            effective_year = candidate_year;
+            url = u;
+            if cohort_sum > 0 {
+                records = recs;
+                break;
+            }
+        }
 
         let (mut f0, mut f5, mut f12, mut f18, mut f60, mut f_tot) = (0i64, 0, 0, 0, 0, 0);
         let (mut m0, mut m5, mut m12, mut m18, mut m60, mut m_tot) = (0i64, 0, 0, 0, 0, 0);
@@ -1247,16 +1338,32 @@ impl Orchestrator {
             m_tot += r.m_total;
         }
 
+        let f_cohort_sum = f0 + f5 + f12 + f18 + f60;
+        let m_cohort_sum = m0 + m5 + m12 + m18 + m60;
+        if f_tot == 0 {
+            f_tot = f_cohort_sum;
+        }
+        if m_tot == 0 {
+            m_tot = m_cohort_sum;
+        }
+
         let children = f0 + f5 + f12 + m0 + m5 + m12;
-        let total = (f_tot + m_tot).max(children + f18 + m18 + f60 + m60);
+        let total = (f_tot + m_tot).max(f_cohort_sum + m_cohort_sum);
         let pct_female = if total > 0 { (f_tot as f64 / total as f64) * 100.0 } else { 0.0 };
         let pct_children = if total > 0 { (children as f64 / total as f64) * 100.0 } else { 0.0 };
 
         let scope = match (&coo, &coa) {
-            (Some(o), Some(a)) => format!("{} → {}", label_iso(o), label_iso(a)),
-            (Some(o), None) => format!("Displaced from {}", label_iso(o)),
-            (None, Some(a)) => format!("Hosted in {}", label_iso(a)),
+            (Some(o), Some(a)) => format!("{} → {}", clean_country_name(&label_iso(o)), clean_country_name(&label_iso(a))),
+            (Some(o), None) => format!("Displaced from {}", clean_country_name(&label_iso(o))),
+            (None, Some(a)) => format!("Hosted in {}", clean_country_name(&label_iso(a))),
             (None, None) => "Global Displaced Population".to_string(),
+        };
+
+        let year = effective_year;
+        let fallback_note = if effective_year != requested_year {
+            format!(" ({requested_year} demographics not yet published by UNHCR; showing latest published year {effective_year})")
+        } else {
+            String::new()
         };
 
         let citation = SourceCitation {
@@ -1266,89 +1373,225 @@ impl Orchestrator {
             url,
         };
 
-        let kpis = VisualBlock::KpiStrip {
-            id: Uuid::new_v4().to_string(),
-            title: format!("Demographic Profile: {scope} ({year})"),
-            items: vec![
-                KpiItem {
-                    label: "Demographic Sample".into(),
-                    value: format_compact(total),
-                    delta: None,
-                    sublabel: Some("Age/sex disaggregated".into()),
-                    tone: Some("sky".into()),
-                },
-                KpiItem {
-                    label: "Children (Under 18)".into(),
-                    value: format!("{pct_children:.1}%"),
-                    delta: None,
-                    sublabel: Some(format_compact(children)),
-                    tone: Some("amber".into()),
-                },
-                KpiItem {
-                    label: "Female Share".into(),
-                    value: format!("{pct_female:.1}%"),
-                    delta: None,
-                    sublabel: Some(format_compact(f_tot)),
-                    tone: Some("rose".into()),
-                },
-                KpiItem {
-                    label: "Male Share".into(),
-                    value: format!("{:.1}%", (100.0 - pct_female).max(0.0)),
-                    delta: None,
-                    sublabel: Some(format_compact(m_tot)),
-                    tone: Some("emerald".into()),
-                },
-            ],
-            citation: citation.clone(),
-        };
-
-        let chart = VisualBlock::Chart {
-            id: Uuid::new_v4().to_string(),
-            act_label: None,
-            title: format!("Age & Gender Distribution — {scope} ({year})"),
-            subtitle: Some("UNHCR standardized demographic cohorts".into()),
-            chart_type: "bar".into(),
-            categories: vec![
-                "0–4".into(),
-                "5–11".into(),
-                "12–17".into(),
-                "18–59".into(),
-                "60+".into(),
-            ],
-            series: vec![
-                ChartSeries {
-                    name: "Female".into(),
-                    data: vec![f0 as f64, f5 as f64, f12 as f64, f18 as f64, f60 as f64],
-                    stack: None,
-                    color: Some("#dc2626".into()),
-                },
-                ChartSeries {
-                    name: "Male".into(),
-                    data: vec![m0 as f64, m5 as f64, m12 as f64, m18 as f64, m60 as f64],
-                    stack: None,
-                    color: Some("#0284c7".into()),
-                },
-            ],
-            unit: "people".into(),
-            annotations: vec![],
-            direct_labels: false,
-            citation: citation.clone(),
-        };
+        let mut visuals = Vec::new();
+        if total > 0 {
+            visuals.push(VisualBlock::PopulationPyramid {
+                id: Uuid::new_v4().to_string(),
+                act_label: Some("DEMOGRAPHICS · AGE & GENDER PYRAMID".into()),
+                title: format!(
+                    "Children make up {pct_children:.1}% of {scope} ({pct_female:.1}% female · {year})"
+                ),
+                subtitle: Some(format!(
+                    "UNHCR age- and sex-disaggregated sample of {} people{fallback_note} — switch views for Pyramid, Grouped Bar, Donut, or CSV",
+                    format_compact(total)
+                )),
+                cohorts: vec![
+                    "0–4".into(),
+                    "5–11".into(),
+                    "12–17".into(),
+                    "18–59".into(),
+                    "60+".into(),
+                ],
+                female: vec![f0, f5, f12, f18, f60],
+                male: vec![m0, m5, m12, m18, m60],
+                female_total: f_tot,
+                male_total: m_tot,
+                children_total: children,
+                total,
+                preferred_view: viz_type.to_string(),
+                citation: citation.clone(),
+            });
+        }
 
         Ok(ToolOutcome {
             id: None,
             name: "get_demographics".into(),
             response_json: json!({
+                "requested_year": requested_year,
                 "year": year,
+                "fallback_used": effective_year != requested_year,
                 "scope": scope,
+                "viz_type": viz_type,
                 "total_disaggregated": total,
                 "female_total": f_tot,
                 "male_total": m_tot,
                 "children_under_18": children,
                 "pct_children": pct_children,
-                "pct_female": pct_female
+                "pct_female": pct_female,
+                "cohorts": {
+                    "0-4": { "female": f0, "male": m0 },
+                    "5-11": { "female": f5, "male": m5 },
+                    "12-17": { "female": f12, "male": m12 },
+                    "18-59": { "female": f18, "male": m18 },
+                    "60+": { "female": f60, "male": m60 }
+                }
             }),
-            visuals: vec![kpis, chart],
+            visuals,
+            citations: vec![citation],
+        })
+    }
+
+    /// Compares 2–6 countries side-by-side on one unified multi-year directly-labeled line chart.
+    async fn tool_compare_countries(&self, args: &Value) -> AppResult<ToolOutcome> {
+        let latest = self.unhcr.fetch_latest_year().await;
+        let countries: Vec<String> = args
+            .get("countries_iso3")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(|s| s.trim().to_uppercase())
+                    .filter(|s| s.len() == 3)
+                    .take(6)
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        if countries.len() < 2 {
+            return Err(AppError::BadRequest(
+                "compare_countries requires at least 2 ISO3 country codes".into(),
+            ));
+        }
+
+        let role = args.get("role").and_then(Value::as_str).unwrap_or("origin");
+        let metric = args
+            .get("metric")
+            .and_then(Value::as_str)
+            .unwrap_or("cross_border");
+        let year_to = args.get("year_to").and_then(Value::as_i64).unwrap_or(latest);
+        let year_from = args
+            .get("year_from")
+            .and_then(Value::as_i64)
+            .unwrap_or((year_to - 9).max(1951));
+
+        let futs = countries.iter().map(|iso| {
+            let q = UnhcrQuery {
+                coo: if role == "origin" { Some(iso.clone()) } else { None },
+                coa: if role == "host" { Some(iso.clone()) } else { None },
+                year_from: Some(year_from),
+                year_to: Some(year_to),
+                limit: 2000,
+                ..Default::default()
+            };
+            let iso_clone = iso.clone();
+            async move { (iso_clone, self.unhcr.fetch_population(&q).await) }
+        });
+
+        let results = join_all(futs).await;
+        let mut all_years: std::collections::BTreeSet<i64> = std::collections::BTreeSet::new();
+        let mut per_country: Vec<(String, String, BTreeMap<i64, i64>)> = Vec::new();
+        let mut sample_url = String::from("https://api.unhcr.org/population/v1/population/");
+
+        for (iso, res) in results {
+            let Ok((records, url)) = res else {
+                continue;
+            };
+            sample_url = url;
+            let mut by_y: BTreeMap<i64, i64> = BTreeMap::new();
+            for r in records {
+                let val = match metric {
+                    "refugees" => r.refugees,
+                    "asylum_seekers" => r.asylum_seekers,
+                    "idps" => r.idps,
+                    "total" => r.refugees + r.asylum_seekers + r.oip + r.idps,
+                    _ => r.refugees + r.asylum_seekers + r.oip,
+                };
+                *by_y.entry(r.year).or_insert(0) += val;
+                all_years.insert(r.year);
+            }
+            let cname = clean_country_name(&label_iso(&iso));
+            per_country.push((iso, cname, by_y));
+        }
+
+        per_country.sort_by(|a, b| {
+            let av = a.2.values().next_back().copied().unwrap_or(0);
+            let bv = b.2.values().next_back().copied().unwrap_or(0);
+            bv.cmp(&av)
+        });
+
+        let colors = ["#dc2626", "#0284c7", "#d97706", "#0d9488", "#7c3aed", "#64748b"];
+        let years_vec: Vec<i64> = all_years.into_iter().collect();
+        let categories: Vec<String> = years_vec.iter().map(|y| y.to_string()).collect();
+
+        let series: Vec<ChartSeries> = per_country
+            .iter()
+            .enumerate()
+            .map(|(i, (_, cname, by_y))| ChartSeries {
+                name: cname.clone(),
+                data: years_vec
+                    .iter()
+                    .map(|y| by_y.get(y).copied().unwrap_or(0) as f64)
+                    .collect(),
+                stack: None,
+                color: Some(colors[i % colors.len()].to_string()),
+            })
+            .collect();
+
+        let metric_label = match metric {
+            "refugees" => "UNHCR Refugees",
+            "asylum_seekers" => "Asylum-Seekers",
+            "idps" => "Internally Displaced (IDPs)",
+            "total" => "Total Forcibly Displaced",
+            _ => "Cross-Border Displaced (Refugees + Asylum + OIP)",
+        };
+
+        let leader_headline = if let Some((_, top_name, by_y)) = per_country.first() {
+            let latest_val = by_y.values().next_back().copied().unwrap_or(0);
+            let role_txt = if role == "host" { "hosting" } else { "origin displacement" };
+            format!(
+                "{top_name} leads {role_txt} at {} ({year_to}) across compared countries",
+                format_compact(latest_val)
+            )
+        } else {
+            format!("Multi-Country Comparison ({year_from}–{year_to})")
+        };
+
+        let citation = SourceCitation {
+            source: "UNHCR".into(),
+            dataset: format!("Multi-Country Comparison · {metric_label}"),
+            period: format!("{year_from}–{year_to}"),
+            url: sample_url,
+        };
+
+        let chart = VisualBlock::Chart {
+            id: Uuid::new_v4().to_string(),
+            act_label: Some("MULTI-COUNTRY COMPARISON".into()),
+            title: leader_headline,
+            subtitle: Some(format!("{metric_label} ({year_from}–{year_to}) · Direct end-of-line labels")),
+            chart_type: "line".into(),
+            categories,
+            series,
+            unit: "people".into(),
+            annotations: vec![],
+            direct_labels: true,
+            citation: citation.clone(),
+        };
+
+        let summary_rows: Vec<Value> = per_country
+            .iter()
+            .map(|(iso, cname, by_y)| {
+                let first_v = by_y.values().next().copied().unwrap_or(0);
+                let last_v = by_y.values().next_back().copied().unwrap_or(0);
+                json!({
+                    "iso3": iso,
+                    "country": cname,
+                    "start_value": first_v,
+                    "latest_value": last_v,
+                    "by_year": by_y
+                })
+            })
+            .collect();
+
+        Ok(ToolOutcome {
+            id: None,
+            name: "compare_countries".into(),
+            response_json: json!({
+                "role": role,
+                "metric": metric,
+                "period": format!("{year_from}-{year_to}"),
+                "comparison": summary_rows
+            }),
+            visuals: vec![chart],
             citations: vec![citation],
         })
     }
@@ -1598,8 +1841,32 @@ impl Orchestrator {
                 citation: citation.clone(),
             });
 
-            // Donor -> Implementing Agency Sankey
-            if !summary.donor_to_recipient_flows.is_empty() {
+            // Donor -> Implementing Agency Sankey or Treemap (respecting viz_type)
+            let viz_type = args
+                .get("viz_type")
+                .and_then(Value::as_str)
+                .unwrap_or("auto");
+
+            if viz_type == "treemap" && !summary.top_recipients.is_empty() {
+                visuals.push(VisualBlock::Treemap {
+                    id: Uuid::new_v4().to_string(),
+                    act_label: Some("PLAYERS · FUNDING SHARE TREEMAP".into()),
+                    title: format!("Implementing Agency Funding Share in {cname} ({year})"),
+                    subtitle: Some("Proportional USD funding received across UN agencies & NGOs".into()),
+                    items: summary
+                        .top_recipients
+                        .iter()
+                        .map(|r| TreemapItem {
+                            name: r.name.clone(),
+                            value: r.amount_usd,
+                            iso3: None,
+                            category: Some("Agency".into()),
+                        })
+                        .collect(),
+                    unit: "usd".into(),
+                    citation: citation.clone(),
+                });
+            } else if !summary.donor_to_recipient_flows.is_empty() {
                 let mut nodes_set: HashSet<String> = HashSet::new();
                 let mut links: Vec<SankeyLink> = Vec::new();
                 for pair in summary.donor_to_recipient_flows.iter().take(15) {
@@ -2431,6 +2698,34 @@ fn clean_country_name(raw: &str) -> String {
     }
 }
 
+/// Maps ISO3 codes to exact `world-atlas/countries-110m.json` feature names for Choropleth shading.
+fn iso3_to_world_atlas_name(iso3: &str, fallback: &str) -> String {
+    match iso3.trim().to_uppercase().as_str() {
+        "USA" => "United States of America".into(),
+        "GBR" => "United Kingdom".into(),
+        "TUR" => "Turkey".into(),
+        "SYR" => "Syria".into(),
+        "IRN" => "Iran".into(),
+        "VEN" => "Venezuela".into(),
+        "RUS" => "Russia".into(),
+        "COD" => "Dem. Rep. Congo".into(),
+        "COG" => "Congo".into(),
+        "SSD" => "S. Sudan".into(),
+        "CAF" => "Central African Rep.".into(),
+        "TZA" => "Tanzania".into(),
+        "PSE" => "Palestine".into(),
+        "MDA" => "Moldova".into(),
+        "VNM" => "Vietnam".into(),
+        "KOR" => "South Korea".into(),
+        "PRK" => "North Korea".into(),
+        "BIH" => "Bosnia and Herz.".into(),
+        "DOM" => "Dominican Rep.".into(),
+        "CIV" => "Côte d'Ivoire".into(),
+        "CZE" => "Czechia".into(),
+        _ => clean_country_name(fallback),
+    }
+}
+
 fn clean_plan_name(raw: &str) -> String {
     let lower = raw.to_lowercase();
     if lower.contains("opt") || lower.contains("occupied palestinian") {
@@ -2506,6 +2801,7 @@ fn human_tool_label(fc: &FunctionCall) -> String {
             fc.args.get("query").and_then(Value::as_str).unwrap_or("")
         ),
         "get_population_stats" => "Querying UNHCR population statistics".into(),
+        "compare_countries" => "Comparing multi-year country trajectories (UNHCR)".into(),
         "get_movement_corridors" => "Mapping UNHCR origin-to-host corridors".into(),
         "get_demographics" => "Fetching UNHCR age & gender demographics".into(),
         "get_asylum_and_solutions" => "Querying UNHCR asylum & durable solutions".into(),
