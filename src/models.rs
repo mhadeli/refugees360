@@ -105,8 +105,56 @@ pub struct ContextBrief {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChartAnnotation {
+    pub x: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EditorialInsight {
+    pub tag: String,
+    pub headline: String,
+    pub evidence: String,
+    pub action: String,
+    pub confidence: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScatterPoint {
+    pub name: String,
+    pub iso3: String,
+    pub x: f64,     // e.g. GDP per capita USD
+    pub y: f64,     // e.g. Displaced per 1,000 residents
+    pub size: f64,  // e.g. Total displaced hosted
+    pub group: String, // "strain" | "moderate" | "high_income"
+    pub metric_note: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FundingGapItem {
+    pub name: String,
+    pub short_name: String,
+    pub countries: Vec<String>,
+    pub required_usd: f64,
+    pub funded_usd: f64,
+    pub gap_usd: f64,
+    pub coverage_pct: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum VisualBlock {
+    HeroBriefing {
+        id: String,
+        kicker: String,
+        headline: String,
+        subheadline: String,
+        primary_stat: String,
+        primary_label: String,
+        supporting_stats: Vec<KpiItem>,
+        insights: Vec<EditorialInsight>,
+        citation: SourceCitation,
+    },
     KpiStrip {
         id: String,
         title: String,
@@ -115,12 +163,46 @@ pub enum VisualBlock {
     },
     Chart {
         id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        act_label: Option<String>,
         title: String,
         subtitle: Option<String>,
         chart_type: String, // "line" | "bar" | "horizontal_bar" | "stacked_bar" | "area" | "pie"
         categories: Vec<String>,
         series: Vec<ChartSeries>,
         unit: String, // "people" | "usd" | "percent" | "claims"
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        annotations: Vec<ChartAnnotation>,
+        #[serde(default)]
+        direct_labels: bool,
+        citation: SourceCitation,
+    },
+    ScatterMatrix {
+        id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        act_label: Option<String>,
+        title: String,
+        subtitle: String,
+        x_label: String,
+        y_label: String,
+        x_log: bool,
+        x_threshold: f64,
+        y_threshold: f64,
+        quadrant_callout: String,
+        points: Vec<ScatterPoint>,
+        citation: SourceCitation,
+    },
+    FundingGapBars {
+        id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        act_label: Option<String>,
+        title: String,
+        subtitle: String,
+        global_coverage_pct: f64,
+        total_required_usd: f64,
+        total_funded_usd: f64,
+        total_gap_usd: f64,
+        items: Vec<FundingGapItem>,
         citation: SourceCitation,
     },
     Sankey {
@@ -134,6 +216,8 @@ pub enum VisualBlock {
     },
     FlowMap {
         id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        act_label: Option<String>,
         title: String,
         subtitle: Option<String>,
         flows: Vec<FlowArc>,
@@ -156,6 +240,8 @@ pub enum VisualBlock {
     },
     ContextFeed {
         id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        act_label: Option<String>,
         title: String,
         items: Vec<ContextBrief>,
         citation: SourceCitation,

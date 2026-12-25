@@ -65,7 +65,52 @@ export interface ContextBrief {
   url: string;
 }
 
+export interface ChartAnnotation {
+  x: string;
+  label: string;
+}
+
+export interface EditorialInsight {
+  tag: string;
+  headline: string;
+  evidence: string;
+  action: string;
+  confidence: string;
+}
+
+export interface ScatterPoint {
+  name: string;
+  iso3: string;
+  x: number;
+  y: number;
+  size: number;
+  group: 'strain' | 'moderate' | 'high_income' | string;
+  metric_note: string;
+}
+
+export interface FundingGapItem {
+  name: string;
+  short_name: string;
+  countries: string[];
+  required_usd: number;
+  funded_usd: number;
+  gap_usd: number;
+  coverage_pct: number;
+}
+
 export type VisualBlock =
+  | {
+      type: 'hero_briefing';
+      id: string;
+      kicker: string;
+      headline: string;
+      subheadline: string;
+      primary_stat: string;
+      primary_label: string;
+      supporting_stats: KpiItem[];
+      insights: EditorialInsight[];
+      citation: SourceCitation;
+    }
   | {
       type: 'kpi_strip';
       id: string;
@@ -76,12 +121,43 @@ export type VisualBlock =
   | {
       type: 'chart';
       id: string;
+      act_label?: string;
       title: string;
       subtitle?: string;
       chart_type: 'line' | 'bar' | 'horizontal_bar' | 'stacked_bar' | 'area' | 'pie';
       categories: string[];
       series: ChartSeries[];
       unit: 'people' | 'usd' | 'percent' | 'claims';
+      annotations?: ChartAnnotation[];
+      direct_labels?: boolean;
+      citation: SourceCitation;
+    }
+  | {
+      type: 'scatter_matrix';
+      id: string;
+      act_label?: string;
+      title: string;
+      subtitle: string;
+      x_label: string;
+      y_label: string;
+      x_log: boolean;
+      x_threshold: number;
+      y_threshold: number;
+      quadrant_callout: string;
+      points: ScatterPoint[];
+      citation: SourceCitation;
+    }
+  | {
+      type: 'funding_gap_bars';
+      id: string;
+      act_label?: string;
+      title: string;
+      subtitle: string;
+      global_coverage_pct: number;
+      total_required_usd: number;
+      total_funded_usd: number;
+      total_gap_usd: number;
+      items: FundingGapItem[];
       citation: SourceCitation;
     }
   | {
@@ -97,6 +173,7 @@ export type VisualBlock =
   | {
       type: 'flow_map';
       id: string;
+      act_label?: string;
       title: string;
       subtitle?: string;
       flows: FlowArc[];
@@ -122,6 +199,7 @@ export type VisualBlock =
   | {
       type: 'context_feed';
       id: string;
+      act_label?: string;
       title: string;
       items: ContextBrief[];
       citation: SourceCitation;

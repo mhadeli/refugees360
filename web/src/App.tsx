@@ -356,16 +356,13 @@ export default function App() {
           )}
 
           {activeTab === 'global' && (
-            <div className="mx-auto max-w-5xl space-y-5">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-                    Global Forced Displacement — 360° Live Snapshot
-                  </h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Live data fetched by Rust directly from UNHCR, World Bank, UN OCHA FTS,
-                    Eurostat, GDELT, and UN News feeds
-                  </p>
+            <div className="mx-auto max-w-5xl space-y-6">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                  <span className="inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+                  <span>
+                    Live multi-source briefing · UNHCR, UNRWA, World Bank, UN OCHA FTS &amp; UN News
+                  </span>
                 </div>
                 <button
                   onClick={loadGlobal}
@@ -373,7 +370,7 @@ export default function App() {
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:border-sky-500 hover:text-sky-600 disabled:opacity-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-sky-500/60 dark:hover:text-sky-300"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${globalLoading ? 'animate-spin' : ''}`} />
-                  Refresh
+                  Refresh Live Data
                 </button>
               </div>
 

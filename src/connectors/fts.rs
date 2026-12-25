@@ -233,8 +233,51 @@ impl FtsClient {
     }
 
     pub async fn fetch_plans_for_year(&self, year: i64) -> AppResult<Vec<PlanSummary>> {
-        let url = format!("{FTS_BASE}/plan/year/{year}");
-        let body = self.fetch_json_cached(&url).await?;
+        let plans_url = format!("{FTS_BASE}/plan/year/{year}");
+        let flows_url = format!("{FTS_BASE}/fts/flow?year={year}&groupby=plan");
+
+        let (plans_body, flows_res) = tokio::join!(
+            self.fetch_json_cached(&plans_url),
+            self.fetch_json_cached(&flows_url),
+        );
+        let body = plans_body?;
+
+        // Build actual received funding map by planId from OCHA FTS groupby=plan report3
+        let mut funding_by_plan: HashMap<String, f64> = HashMap::new();
+        if let Ok(flows_body) = flows_res {
+            if let Ok(flows_root) = serde_json::from_str::<Value>(&flows_body) {
+                if let Some(objects) = flows_root
+                    .get("data")
+                    .and_then(|d| d.get("report3"))
+                    .and_then(|r| r.get("fundingTotals"))
+                    .and_then(|ft| ft.get("objects"))
+                    .and_then(Value::as_array)
+                {
+                    for obj in objects {
+                        if let Some(breakdown) =
+                            obj.get("objectsBreakdown").and_then(Value::as_array)
+                        {
+                            for entry in breakdown {
+                                if let Some(pid) = entry.get("id").and_then(|v| {
+                                    v.as_str()
+                                        .map(ToString::to_string)
+                                        .or_else(|| v.as_i64().map(|n| n.to_string()))
+                                }) {
+                                    let amt = entry
+                                        .get("totalFunding")
+                                        .and_then(Value::as_f64)
+                                        .unwrap_or(0.0);
+                                    if amt > 0.0 {
+                                        *funding_by_plan.entry(pid).or_insert(0.0) += amt;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         let root: Value = serde_json::from_str(&body)?;
         let arr = root
             .get("data")
@@ -262,10 +305,14 @@ impl FtsClient {
                 .or_else(|| item.get("origRequirements").and_then(Value::as_f64))
                 .unwrap_or(0.0);
 
-            let funding_usd = item
-                .get("funding")
-                .and_then(|f| f.get("totalFunding"))
-                .and_then(Value::as_f64)
+            let funding_usd = funding_by_plan
+                .get(&id)
+                .copied()
+                .or_else(|| {
+                    item.get("funding")
+                        .and_then(|f| f.get("totalFunding"))
+                        .and_then(Value::as_f64)
+                })
                 .unwrap_or(0.0);
 
             let coverage_pct = if requirements_usd > 0.0 {
