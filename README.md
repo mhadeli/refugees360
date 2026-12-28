@@ -23,8 +23,7 @@ It is built with Rust, React and the Gemini API.
 
 ## Refugee360 demo
 
-<!-- Replace the line below with the recording. In GitHub's web editor, drag the .mp4 into this file and keep the link it creates on its own line. -->
-_Recording coming soon._
+https://github.com/user-attachments/assets/7fdd985f-ab40-4715-b094-3a559c7b6c53
 
 ## Why I started Refugee360
 
