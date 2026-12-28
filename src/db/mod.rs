@@ -33,6 +33,11 @@ impl Database {
             }
         }
 
+        sqlx::query("DELETE FROM api_cache WHERE expires_at <= ?1")
+            .bind(Utc::now().timestamp())
+            .execute(&pool)
+            .await?;
+
         let db = Self { pool };
         db.seed_builtin_countries().await?;
         Ok(db)
