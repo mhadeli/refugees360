@@ -96,7 +96,7 @@ The original design is in [docs/implementation_plan.md](docs/implementation_plan
 
 | Source | Used for | Access | Cached for |
 |---|---|---|---|
-| [UNHCR Population API](https://www.unhcr.org/refugee-statistics/insights/explainers/forcibly-displaced-api.html) | Refugees, asylum-seekers, displacement, age and sex, asylum decisions, returns. Also serves UNRWA and IDMC figures. | No key | 6 hours, or 24 for older years |
+| [UNHCR Population API](https://www.unhcr.org/refugee-statistics/insights/explainers/forcibly-displaced-api.html) | Refugees, asylum-seekers, displacement, age and sex, asylum decisions, returns. Also serves UNRWA and IDMC figures. | No key | 6 hours |
 | [World Bank Indicators API](https://datahelpdesk.worldbank.org/knowledgebase/topics/125589) | Population and GDP per person of host countries | No key | 24 hours |
 | [Eurostat](https://ec.europa.eu/eurostat) | Monthly first-time asylum applications in the EU | No key | 6 hours |
 | [OCHA Financial Tracking Service](https://fts.unocha.org/) | Humanitarian funding, donors and funding gaps | No key | 6 hours |
@@ -115,7 +115,7 @@ Each organisation owns its data. Check its terms before reusing anything.
 4. **Clean.** Rust converts the response into typed records. It handles numbers sent as text, missing values, and UNHCR country codes that differ from ISO codes.
 5. **Calculate.** Rust adds up, ranks and compares the records, for example displaced people per 1,000 inhabitants.
 6. **Build the visual.** Rust creates the chart, map or table with its source, period and API link. The model does not write chart data.
-7. **Write the answer.** Gemini receives the tool results and writes a short explanation. It can ask for more tools, up to five rounds in total.
+7. **Write the answer.** Gemini receives the tool results and writes a short explanation. It can ask for more tools, up to five rounds in total. After that, tools are turned off and it must answer from the data it has.
 8. **Show.** Progress, visuals and text are streamed to the browser with Server-Sent Events. The conversation is saved in SQLite.
 
 If a source has no data for a request, the tool says so and the model is told not to replace it with something else.
@@ -175,12 +175,10 @@ docs/            Original implementation plan
 
 ### Accuracy
 
-- **Age and sex data mixes groups.** The pyramid adds refugees to internally displaced people, returnees and others, which caused the 15.55 million figure above. UNHCR's `ptype_show=true` option separates the groups, but the app does not use it yet.
-- **Child percentages are too low.** People of unknown age are counted in the total.
+- **Age and sex data is incomplete.** The pyramid covers refugees only, and only those whose age and sex are known. For refugees from Sudan in 2025, that is 1.79 of 2.82 million. An earlier version mixed in other groups, which caused the 15.55 million figure above.
 - **Host-country rankings mix categories.** They combine refugees, asylum-seekers and other people in need of protection. This puts the United States first, although Germany hosts the most refugees in UNHCR's 2026 data.
 - **Part-year data has no warning.** UNHCR's 2026 figures stop mid-year, so yearly totals such as asylum applications appear to collapse.
 - **The text is not checked.** The model is told to use only tool results, but no code verifies the numbers it writes.
-- **Some questions get no real answer.** After five tool rounds the app shows a generic message. This happened in 5 of my 19 saved answers.
 
 ### Coverage
 
@@ -194,4 +192,4 @@ docs/            Original implementation plan
 
 ### Testing
 
-- There are 10 unit tests, mostly for parsing and formatting. Nothing tests whether answers are correct.
+- There are 15 unit tests. A few check that totals count the right records, but nothing tests whether the model's answers are correct.
