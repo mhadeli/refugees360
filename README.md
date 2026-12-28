@@ -6,31 +6,37 @@ Refugee360 is a chat app for official refugee data. You ask a question in plain 
 
 It is built with Rust, React and the Gemini API.
 
-> **Do not use the numbers in real work.** Some answers are wrong in ways I know about. See [Known limitations](#known-limitations).
+> **Do not use the numbers in real work.** Some answers are wrong in ways I know about. See [Refugee360 known limitations](#refugee360-known-limitations).
 
 ## Contents
 
-- [Why I started](#why-i-started)
-- [Why I stopped](#why-i-stopped)
-- [What it does](#what-it-does)
-- [Architecture](#architecture)
-- [Data sources](#data-sources)
-- [How data is processed](#how-data-is-processed)
-- [Getting started](#getting-started)
-- [Project structure](#project-structure)
-- [Known limitations](#known-limitations)
+- [Refugee360 demo](#refugee360-demo)
+- [Why I started Refugee360](#why-i-started-refugee360)
+- [Why I stopped building Refugee360](#why-i-stopped-building-refugee360)
+- [What Refugee360 does](#what-refugee360-does)
+- [Refugee360 architecture](#refugee360-architecture)
+- [Refugee360 data sources](#refugee360-data-sources)
+- [How Refugee360 processes data](#how-refugee360-processes-data)
+- [Getting started with Refugee360](#getting-started-with-refugee360)
+- [Refugee360 project structure](#refugee360-project-structure)
+- [Refugee360 known limitations](#refugee360-known-limitations)
 
-## Why I started
+## Refugee360 demo
+
+<!-- Replace the line below with the recording. In GitHub's web editor, drag the .mp4 into this file and keep the link it creates on its own line. -->
+_Recording coming soon._
+
+## Why I started Refugee360
 
 Information about refugees is public but scattered. Population figures, funding, asylum decisions and field reports sit in different APIs, PDFs, documents and dashboards, each with its own format and definitions.
 
 I wanted one place where humanitarians could ask a question and get a clear, sourced answer without searching all of them. This version covers the API part of that goal. It does not read PDFs, documents or dashboards.
 
-## Why I stopped
+## Why I stopped building Refugee360
 
 [GANNET](https://gannet.ai/), by Data Friendly Space, already does most of what I was aiming for. It answers questions from humanitarian documents and datasets, cites its sources, and publishes regular crisis reports.
 
-### How I tested it
+### How I tested GANNET
 
 On 27 December 2026 I asked GANNET five questions about displacement figures and compared the answers with official data where I could. I had set a limit in advance: if it answered at least four of the five well, I would stop.
 
@@ -56,7 +62,7 @@ This was a small test, not a benchmark. I asked each question once per mode, and
 
 I also asked what the Marassabré refugee site in Chad still needs. GANNET found too little evidence on shelter and health, but a [UNHCR assessment from July 2026](https://data.unhcr.org/en/documents/details/123976) gives exact figures for both. Needs by refugee site, taken from field PDFs, may be a more useful problem to work on, as a separate project.
 
-## What it does
+## What Refugee360 does
 
 - Answers questions about refugees, asylum-seekers, internally displaced people, asylum decisions, returns and humanitarian funding.
 - Draws charts, population pyramids, treemaps, Sankey diagrams, world maps and tables.
@@ -64,7 +70,7 @@ I also asked what the Marassabré refugee site in Chad still needs. GANNET found
 - Exports charts as PNG and tables as CSV.
 - Saves conversations and pinned visuals.
 
-## Architecture
+## Refugee360 architecture
 
 ```mermaid
 flowchart LR
@@ -87,7 +93,7 @@ flowchart LR
 
 The original design is in [docs/implementation_plan.md](docs/implementation_plan.md). Parts of it were not built.
 
-## Data sources
+## Refugee360 data sources
 
 | Source | Used for | Access | Cached for |
 |---|---|---|---|
@@ -102,7 +108,7 @@ The original design is in [docs/implementation_plan.md](docs/implementation_plan
 
 Each organisation owns its data. Check its terms before reusing anything.
 
-## How data is processed
+## How Refugee360 processes data
 
 1. **Question.** The browser sends the question to `POST /api/chat`. The server adds up to 10 earlier messages from the conversation.
 2. **Tool choice.** Gemini receives the question, the rules and a list of 13 tools, then picks which tools to call and with which country, year and chart type.
@@ -115,7 +121,7 @@ Each organisation owns its data. Check its terms before reusing anything.
 
 If a source has no data for a request, the tool says so and the model is told not to replace it with something else.
 
-## Getting started
+## Getting started with Refugee360
 
 You need [Rust](https://rustup.rs/) 1.85 or newer, [Node.js](https://nodejs.org/) 20 or newer, and a [Gemini API key](https://aistudio.google.com/apikey).
 
@@ -153,7 +159,7 @@ For frontend development, keep the server running and start `npm --prefix web ru
 cargo test
 ```
 
-## Project structure
+## Refugee360 project structure
 
 ```text
 src/
@@ -166,7 +172,7 @@ migrations/      Database schema
 docs/            Original implementation plan
 ```
 
-## Known limitations
+## Refugee360 known limitations
 
 ### Accuracy
 
