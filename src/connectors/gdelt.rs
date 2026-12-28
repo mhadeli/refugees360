@@ -50,7 +50,7 @@ impl GdeltClient {
             let text = resp.text().await?;
             // GDELT returns plain text when rate-limited (1 req / 5s shared IP limit)
             if !text.trim_start().starts_with('{') {
-                warn!("GDELT rate-limited or returned non-JSON: {}", &text[..text.len().min(120)]);
+                warn!("GDELT rate-limited or returned non-JSON: {}", text.chars().take(120).collect::<String>());
                 return Ok((vec![], url));
             }
             self.db

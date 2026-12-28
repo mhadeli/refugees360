@@ -157,7 +157,7 @@ function HeroBriefingCard({
             {block.primary_stat}
           </div>
           <div className="mt-1 text-[11px] text-slate-600 dark:text-slate-400">
-            Complete global forced displacement
+            Global forced displacement
           </div>
         </div>
 

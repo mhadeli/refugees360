@@ -77,6 +77,7 @@ impl GeminiClient {
         system_prompt: &str,
         contents: &[Content],
         tool_declarations: &Value,
+        allow_tools: bool,
     ) -> AppResult<GeminiTurnResult> {
         let url = format!("{GEMINI_BASE}/{}:generateContent", self.model);
         let payload = json!({
@@ -89,7 +90,7 @@ impl GeminiClient {
             }],
             "toolConfig": {
                 "functionCallingConfig": {
-                    "mode": "AUTO"
+                    "mode": if allow_tools { "AUTO" } else { "NONE" }
                 }
             },
             "generationConfig": {
@@ -113,7 +114,7 @@ impl GeminiClient {
             return Err(AppError::Upstream(format!(
                 "Gemini API error (HTTP {}): {}",
                 status,
-                &body[..body.len().min(500)]
+                body.chars().take(500).collect::<String>()
             )));
         }
 
@@ -125,7 +126,7 @@ impl GeminiClient {
             .ok_or_else(|| {
                 AppError::Upstream(format!(
                     "Gemini returned no candidates: {}",
-                    &body[..body.len().min(400)]
+                    body.chars().take(400).collect::<String>()
                 ))
             })?;
 
@@ -308,7 +309,7 @@ pub fn tool_declarations() -> Value {
         },
         {
             "name": "get_demographics",
-            "description": "Fetch UNHCR demographic breakdown by age cohorts (0-4, 5-11, 12-17, 18-59, 60+) and gender (Female vs Male). Renders a true mirrored Population Pyramid by default, or grouped bar / gender donut when requested.",
+            "description": "Fetch UNHCR demographic breakdown by age cohorts (0-4, 5-11, 12-17, 18-59, 60+) and gender (Female vs Male). Covers refugees only, not asylum-seekers or internally displaced people. Renders a true mirrored Population Pyramid by default, or grouped bar / gender donut when requested.",
             "parameters": {
                 "type": "OBJECT",
                 "properties": {
@@ -334,7 +335,7 @@ pub fn tool_declarations() -> Value {
         },
         {
             "name": "get_asylum_and_solutions",
-            "description": "Fetch UNHCR asylum applications, asylum decisions (recognized vs rejected), or durable solutions (resettlement, voluntary repatriation, naturalization).",
+            "description": "Fetch UNHCR new asylum applications (first-time claims, without appeals or repeat claims), asylum decisions (recognized vs rejected), or durable solutions (resettlement, voluntary repatriation, naturalization).",
             "parameters": {
                 "type": "OBJECT",
                 "properties": {
@@ -375,7 +376,7 @@ pub fn tool_declarations() -> Value {
                     },
                     "year": {
                         "type": "INTEGER",
-                        "description": "Funding year (e.g. 2024 or 2025). Defaults to 2025."
+                        "description": "Funding year (e.g. 2024 or 2025). Defaults to the current year."
                     },
                     "viz_type": {
                         "type": "STRING",

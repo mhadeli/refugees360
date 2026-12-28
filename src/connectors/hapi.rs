@@ -76,7 +76,7 @@ impl HapiClient {
                 return Err(AppError::Upstream(format!(
                     "HDX HAPI returned HTTP {}: {}",
                     status,
-                    &text[..text.len().min(300)]
+                    text.chars().take(300).collect::<String>()
                 )));
             }
             self.db

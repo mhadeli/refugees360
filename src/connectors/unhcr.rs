@@ -1,16 +1,19 @@
+use chrono::{Datelike, Utc};
 use reqwest::Client;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tracing::info;
 
 use crate::{
-    db::Database,
+    db::{
+        Database,
+        countries::{coords_for_iso3, name_for_iso3},
+    },
     error::{AppError, AppResult},
-    models::de_flexible_i64,
+    models::{FlowArc, de_flexible_i64},
 };
 
 const UNHCR_BASE: &str = "https://api.unhcr.org/population/v1";
-const CACHE_TTL_HISTORICAL: i64 = 60 * 60 * 24; // 24 hours
-const CACHE_TTL_RECENT: i64 = 60 * 60 * 6; // 6 hours
+const CACHE_TTL: i64 = 60 * 60 * 6; // 6 hours
 
 #[derive(Clone)]
 pub struct UnhcrClient {
@@ -92,6 +95,8 @@ pub struct DemographicsRecord {
     pub coa_iso: Option<String>,
     #[serde(default)]
     pub coa_name: Option<String>,
+    #[serde(default)]
+    pub pop_type: Option<String>,
     #[serde(default, deserialize_with = "de_flexible_i64")]
     pub f_0_4: i64,
     #[serde(default, deserialize_with = "de_flexible_i64")]
@@ -103,8 +108,6 @@ pub struct DemographicsRecord {
     #[serde(default, deserialize_with = "de_flexible_i64")]
     pub f_60: i64,
     #[serde(default, deserialize_with = "de_flexible_i64")]
-    pub f_total: i64,
-    #[serde(default, deserialize_with = "de_flexible_i64")]
     pub m_0_4: i64,
     #[serde(default, deserialize_with = "de_flexible_i64")]
     pub m_5_11: i64,
@@ -114,8 +117,6 @@ pub struct DemographicsRecord {
     pub m_18_59: i64,
     #[serde(default, deserialize_with = "de_flexible_i64")]
     pub m_60: i64,
-    #[serde(default, deserialize_with = "de_flexible_i64")]
-    pub m_total: i64,
     #[serde(default, deserialize_with = "de_flexible_i64")]
     pub total: i64,
 }
@@ -132,6 +133,8 @@ pub struct AsylumApplicationRecord {
     pub coa_iso: Option<String>,
     #[serde(default)]
     pub coa_name: Option<String>,
+    #[serde(default)]
+    pub app_type: Option<String>,
     #[serde(default, deserialize_with = "de_flexible_i64")]
     pub applied: i64,
 }
@@ -194,12 +197,38 @@ pub struct UnhcrQuery {
     pub limit: usize,
 }
 
+/// People from one country living in another: refugees, asylum-seekers and others in need of protection.
+#[derive(Debug, Clone)]
+pub struct Corridor {
+    pub from_iso3: String,
+    pub from_name: String,
+    pub to_iso3: String,
+    pub to_name: String,
+    pub people: i64,
+}
+
+impl Corridor {
+    /// None when either country has no coordinates, so it cannot be drawn on the map.
+    pub fn to_arc(&self) -> Option<FlowArc> {
+        Some(FlowArc {
+            from_name: self.from_name.clone(),
+            from_iso3: self.from_iso3.clone(),
+            from_coords: coords_for_iso3(&self.from_iso3)?,
+            to_name: self.to_name.clone(),
+            to_iso3: self.to_iso3.clone(),
+            to_coords: coords_for_iso3(&self.to_iso3)?,
+            value: self.people,
+            metric: "Refugees, Asylum-Seekers & OIP".into(),
+        })
+    }
+}
+
 impl UnhcrClient {
     pub fn new(http: Client, db: Database) -> Self {
         Self { http, db }
     }
 
-    async fn fetch_json_cached(&self, url: &str, ttl_seconds: i64) -> AppResult<String> {
+    async fn fetch_json_cached(&self, url: &str) -> AppResult<String> {
         let cache_key = format!("unhcr:{url}");
         if let Some(cached) = self.db.get_cached(&cache_key).await? {
             return Ok(cached);
@@ -213,12 +242,12 @@ impl UnhcrClient {
             return Err(AppError::Upstream(format!(
                 "UNHCR API returned HTTP {}: {}",
                 status,
-                &body[..body.len().min(300)]
+                body.chars().take(300).collect::<String>()
             )));
         }
 
         self.db
-            .set_cached(&cache_key, "unhcr", &body, ttl_seconds)
+            .set_cached(&cache_key, "unhcr", &body, CACHE_TTL)
             .await?;
         Ok(body)
     }
@@ -265,95 +294,114 @@ impl UnhcrClient {
         format!("{UNHCR_BASE}/{endpoint}/?{query_str}")
     }
 
-    pub async fn fetch_latest_year(&self) -> i64 {
-        let url = format!("{UNHCR_BASE}/years/");
-        if let Ok(body) = self.fetch_json_cached(&url, CACHE_TTL_RECENT).await {
-            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&body) {
-                let mut best = 2024i64;
-                if let Some(arr) = val.as_array().or_else(|| val.get("items").and_then(|v| v.as_array())) {
-                    for item in arr {
-                        let y = item
-                            .as_i64()
-                            .or_else(|| item.get("year").and_then(|v| v.as_i64()))
-                            .or_else(|| {
-                                item.get("year")
-                                    .and_then(|v| v.as_str())
-                                    .and_then(|s| s.parse::<i64>().ok())
-                            });
-                        if let Some(year) = y {
-                            if year > best && year <= 2026 {
-                                best = year;
-                            }
-                        }
-                    }
-                }
-                return best;
-            }
-        }
-        2024
-    }
-
-    pub async fn fetch_population(&self, q: &UnhcrQuery) -> AppResult<(Vec<PopulationRecord>, String)> {
-        let url = self.build_url("population", q);
-        let ttl = if q.year.unwrap_or(2025) >= 2024 || q.year_to.unwrap_or(2025) >= 2024 {
-            CACHE_TTL_RECENT
-        } else {
-            CACHE_TTL_HISTORICAL
-        };
-        let body = self.fetch_json_cached(&url, ttl).await?;
-        let parsed: UnhcrListResponse<PopulationRecord> = serde_json::from_str(&body)?;
+    async fn fetch<T: DeserializeOwned>(&self, url: String) -> AppResult<(Vec<T>, String)> {
+        let body = self.fetch_json_cached(&url).await?;
+        let parsed: UnhcrListResponse<T> = serde_json::from_str(&body)?;
         Ok((parsed.items, url))
     }
 
+    /// Newest year with published figures. The API's own year list also includes years that are still empty.
+    pub async fn fetch_latest_year(&self) -> i64 {
+        let this_year = i64::from(Utc::now().year());
+        let q = UnhcrQuery {
+            year_from: Some(this_year - 3),
+            year_to: Some(this_year),
+            ..Default::default()
+        };
+        let newest = match self.fetch_population(&q).await {
+            Ok((rows, _)) => rows.iter().filter(|r| r.refugees > 0).map(|r| r.year).max(),
+            Err(_) => None,
+        };
+        newest.unwrap_or(this_year - 1)
+    }
+
+    pub async fn fetch_population(&self, q: &UnhcrQuery) -> AppResult<(Vec<PopulationRecord>, String)> {
+        self.fetch(self.build_url("population", q)).await
+    }
+
+    /// All origin-to-host corridors for one year, largest first.
+    pub async fn fetch_corridors(
+        &self,
+        coo: Option<String>,
+        coa: Option<String>,
+        year: i64,
+    ) -> AppResult<(Vec<Corridor>, String)> {
+        let q = UnhcrQuery {
+            coo_all: coo.is_none(),
+            coa_all: coa.is_none(),
+            coo,
+            coa,
+            year: Some(year),
+            limit: 10000,
+            ..Default::default()
+        };
+        let (records, url) = self.fetch_population(&q).await?;
+
+        let mut corridors: Vec<Corridor> = records
+            .into_iter()
+            .filter_map(|r| {
+                let people = r.refugees + r.asylum_seekers + r.oip;
+                let from_iso3 = r.coo_iso.filter(|iso| !iso.is_empty() && iso != "UNK")?;
+                let to_iso3 = r.coa_iso.filter(|iso| !iso.is_empty() && iso != "UNK")?;
+                if from_iso3 == to_iso3 || people <= 0 {
+                    return None;
+                }
+                let name = |given: Option<String>, iso: &str| {
+                    given.unwrap_or_else(|| name_for_iso3(iso).unwrap_or(iso).to_string())
+                };
+                Some(Corridor {
+                    from_name: name(r.coo_name, &from_iso3),
+                    to_name: name(r.coa_name, &to_iso3),
+                    from_iso3,
+                    to_iso3,
+                    people,
+                })
+            })
+            .collect();
+        corridors.sort_by(|a, b| b.people.cmp(&a.people));
+        Ok((corridors, url))
+    }
+
+    /// Age and sex data for refugees only. Without the filter, UNHCR adds in internally displaced
+    /// people, returnees and host communities.
     pub async fn fetch_demographics(
         &self,
         q: &UnhcrQuery,
     ) -> AppResult<(Vec<DemographicsRecord>, String)> {
-        let url = self.build_url("demographics", q);
-        let body = self.fetch_json_cached(&url, CACHE_TTL_RECENT).await?;
-        let parsed: UnhcrListResponse<DemographicsRecord> = serde_json::from_str(&body)?;
-        Ok((parsed.items, url))
+        let url = format!("{}&ptype_show=true", self.build_url("demographics", q));
+        let (mut records, url) = self.fetch::<DemographicsRecord>(url).await?;
+        records.retain(|r| r.pop_type.as_deref() == Some("REF"));
+        Ok((records, url))
     }
 
+    /// New asylum claims only. The API also returns appeals and repeat claims by the same people.
     pub async fn fetch_asylum_applications(
         &self,
         q: &UnhcrQuery,
     ) -> AppResult<(Vec<AsylumApplicationRecord>, String)> {
         let url = self.build_url("asylum-applications", q);
-        let body = self.fetch_json_cached(&url, CACHE_TTL_RECENT).await?;
-        let parsed: UnhcrListResponse<AsylumApplicationRecord> = serde_json::from_str(&body)?;
-        Ok((parsed.items, url))
+        let (mut records, url) = self.fetch::<AsylumApplicationRecord>(url).await?;
+        records.retain(|r| r.app_type.as_deref() == Some("N"));
+        Ok((records, url))
     }
 
     pub async fn fetch_asylum_decisions(
         &self,
         q: &UnhcrQuery,
     ) -> AppResult<(Vec<AsylumDecisionRecord>, String)> {
-        let url = self.build_url("asylum-decisions", q);
-        let body = self.fetch_json_cached(&url, CACHE_TTL_RECENT).await?;
-        let parsed: UnhcrListResponse<AsylumDecisionRecord> = serde_json::from_str(&body)?;
-        Ok((parsed.items, url))
+        self.fetch(self.build_url("asylum-decisions", q)).await
     }
 
     pub async fn fetch_solutions(&self, q: &UnhcrQuery) -> AppResult<(Vec<SolutionRecord>, String)> {
-        let url = self.build_url("solutions", q);
-        let body = self.fetch_json_cached(&url, CACHE_TTL_RECENT).await?;
-        let parsed: UnhcrListResponse<SolutionRecord> = serde_json::from_str(&body)?;
-        Ok((parsed.items, url))
+        self.fetch(self.build_url("solutions", q)).await
     }
 
     pub async fn fetch_unrwa(&self, q: &UnhcrQuery) -> AppResult<(Vec<TotalOnlyRecord>, String)> {
-        let url = self.build_url("unrwa", q);
-        let body = self.fetch_json_cached(&url, CACHE_TTL_RECENT).await?;
-        let parsed: UnhcrListResponse<TotalOnlyRecord> = serde_json::from_str(&body)?;
-        Ok((parsed.items, url))
+        self.fetch(self.build_url("unrwa", q)).await
     }
 
     pub async fn fetch_idmc(&self, q: &UnhcrQuery) -> AppResult<(Vec<TotalOnlyRecord>, String)> {
-        let url = self.build_url("idmc", q);
-        let body = self.fetch_json_cached(&url, CACHE_TTL_RECENT).await?;
-        let parsed: UnhcrListResponse<TotalOnlyRecord> = serde_json::from_str(&body)?;
-        Ok((parsed.items, url))
+        self.fetch(self.build_url("idmc", q)).await
     }
 }
 
@@ -502,5 +550,44 @@ mod tests {
         assert_eq!(parsed.items[0].asylum_seekers, 1200);
         assert_eq!(parsed.items[0].idps, 0);
         assert_eq!(parsed.items[0].stateless, 0);
+    }
+
+    /// Client whose cache already holds `body` for `url`, so the test needs no network.
+    async fn client_with(url: &str, body: &str) -> UnhcrClient {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        db.set_cached(&format!("unhcr:{url}"), "unhcr", body, 60).await.unwrap();
+        UnhcrClient::new(Client::new(), db)
+    }
+
+    #[tokio::test]
+    async fn counts_only_new_asylum_claims() {
+        let c = client_with(
+            "https://api.unhcr.org/population/v1/asylum-applications/?limit=1000&page=1&year=2025&coa=GFR",
+            r#"{"items": [
+                {"year": 2025, "app_type": "N", "applied": 113216},
+                {"year": 2025, "app_type": "A", "applied": 180000},
+                {"year": 2025, "app_type": "R", "applied": "45017"}
+            ]}"#,
+        )
+        .await;
+        let q = UnhcrQuery { coa: Some("DEU".into()), year: Some(2025), ..Default::default() };
+        let (rows, _) = c.fetch_asylum_applications(&q).await.unwrap();
+        assert_eq!(rows.iter().map(|r| r.applied).sum::<i64>(), 113216);
+    }
+
+    #[tokio::test]
+    async fn age_data_covers_refugees_only() {
+        let c = client_with(
+            "https://api.unhcr.org/population/v1/demographics/?limit=1000&page=1&year=2025&coo=SUD&ptype_show=true",
+            r#"{"items": [
+                {"year": 2025, "pop_type": "REF", "f_0_4": 116589, "total": 2820737},
+                {"year": 2025, "pop_type": "IDP", "f_0_4": 571845, "total": 9139309},
+                {"year": 2025, "pop_type": "RDP", "f_0_4": "0", "total": 2913113}
+            ]}"#,
+        )
+        .await;
+        let q = UnhcrQuery { coo: Some("SDN".into()), year: Some(2025), ..Default::default() };
+        let (rows, _) = c.fetch_demographics(&q).await.unwrap();
+        assert_eq!(rows.iter().map(|r| r.total).sum::<i64>(), 2820737);
     }
 }

@@ -72,12 +72,8 @@ impl ContextClient {
         {
             pool.into_iter().take(cap).collect()
         } else {
-            let needle = q_clean.to_lowercase();
             pool.into_iter()
-                .filter(|b| {
-                    b.title.to_lowercase().contains(&needle)
-                        || b.summary.to_lowercase().contains(&needle)
-                })
+                .filter(|b| mentions_all_words(b, q_clean))
                 .take(cap)
                 .collect()
         };
@@ -186,6 +182,11 @@ impl ContextClient {
 
         Ok(parse_rss_items(&xml, default_source, limit))
     }
+}
+
+fn mentions_all_words(brief: &ContextBrief, query: &str) -> bool {
+    let text = format!("{} {}", brief.title, brief.summary).to_lowercase();
+    query.to_lowercase().split_whitespace().all(|word| text.contains(word))
 }
 
 fn parse_rss_items(xml: &str, default_source: &str, limit: usize) -> Vec<ContextBrief> {
@@ -311,5 +312,7 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].title, "Sudan Emergency Update");
         assert!(items[0].summary.contains("2 million"));
+        assert!(mentions_all_words(&items[0], "Sudan refugees"));
+        assert!(!mentions_all_words(&items[0], "Sudan floods"));
     }
 }

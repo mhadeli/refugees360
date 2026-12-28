@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use chrono::{Datelike, Utc};
 use futures::future::join_all;
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
@@ -14,16 +15,13 @@ use crate::{
     connectors::{
         context::ContextClient,
         eurostat::EurostatClient,
-        fts::FtsClient,
+        fts::{FtsClient, PlanSummary},
         gdelt::GdeltClient,
         hapi::HapiClient,
         unhcr::{UnhcrClient, UnhcrQuery},
         worldbank::WorldBankClient,
     },
-    db::{
-        Database,
-        countries::{coords_for_iso3, name_for_iso3},
-    },
+    db::{Database, countries::name_for_iso3},
     error::{AppError, AppResult},
     models::{
         ChartAnnotation, ChartSeries, ChatStreamEvent, ChoroplethItem, EditorialInsight,
@@ -31,6 +29,8 @@ use crate::{
         SourceCitation, TableColumn, TreemapItem, VisualBlock,
     },
 };
+
+const MAX_TOOL_ROUNDS: usize = 5;
 
 #[derive(Clone)]
 pub struct Orchestrator {
@@ -119,14 +119,16 @@ impl Orchestrator {
         let mut tools_used: Vec<String> = Vec::new();
         let mut final_text = String::new();
 
-        for round in 0..5 {
+        for round in 0..=MAX_TOOL_ROUNDS {
+            // After the last tool round, turn tools off so Gemini answers from the data it already has.
+            let allow_tools = round < MAX_TOOL_ROUNDS;
             let turn = gemini
-                .generate_with_tools(SYSTEM_PROMPT, &contents, &decls)
+                .generate_with_tools(SYSTEM_PROMPT, &contents, &decls, allow_tools)
                 .await?;
 
             contents.push(turn.model_content.clone());
 
-            if turn.function_calls.is_empty() {
+            if turn.function_calls.is_empty() || !allow_tools {
                 final_text = turn.text;
                 break;
             }
@@ -170,15 +172,15 @@ impl Orchestrator {
                 parts: response_parts,
             });
 
-            if round == 4 {
-                final_text = "I gathered the verified humanitarian data shown in the visual canvas above. Ask a follow-up question to drill deeper into any corridor, country, or funding flow.".to_string();
-            } else {
-                let _ = tx
-                    .send(ChatStreamEvent::Status {
-                        message: "Synthesizing 360° intelligence briefing...".to_string(),
-                    })
-                    .await;
-            }
+            let _ = tx
+                .send(ChatStreamEvent::Status {
+                    message: "Synthesizing 360° intelligence briefing...".to_string(),
+                })
+                .await;
+        }
+
+        if final_text.trim().is_empty() {
+            final_text = "I could not write an answer to this question. Any visuals above show the data I found. Please try a narrower question.".to_string();
         }
 
         let (markdown, follow_ups) = extract_follow_ups(&final_text);
@@ -272,9 +274,10 @@ impl Orchestrator {
             e.3 += r.oip;
             e.4 += r.stateless;
         }
-        let unrwa_total: i64 = unrwa_res
+        let unrwa_total: Option<i64> = unrwa_res
+            .ok()
             .map(|(recs, _)| recs.into_iter().map(|r| r.total).sum())
-            .unwrap_or(0);
+            .filter(|&total| total > 0);
 
         let (&first_y, &(f_ref, f_asy, f_idp, f_oip, _)) = by_year
             .iter()
@@ -287,7 +290,7 @@ impl Orchestrator {
 
         let first_unhcr_tot = f_ref + f_asy + f_idp + f_oip;
         let last_unhcr_tot = l_ref + l_asy + l_idp + l_oip;
-        let complete_total = last_unhcr_tot + unrwa_total;
+        let complete_total = last_unhcr_tot + unrwa_total.unwrap_or(0);
         let decade_growth_pct = if first_unhcr_tot > 0 {
             ((last_unhcr_tot - first_unhcr_tot) as f64 / first_unhcr_tot as f64) * 100.0
         } else {
@@ -337,153 +340,161 @@ impl Orchestrator {
             .collect();
 
         // 3. Extract verified funding totals & worst-funded appeal from OCHA FTS block
-        let (tot_req, tot_funded, tot_gap, global_cov, worst_plan_desc) = plans
-            .visuals
-            .iter()
-            .find_map(|v| match v {
-                VisualBlock::FundingGapBars {
-                    global_coverage_pct,
-                    total_required_usd,
-                    total_funded_usd,
-                    total_gap_usd,
-                    items,
-                    ..
-                } => {
-                    let worst = items
-                        .iter()
-                        .min_by(|a, b| a.coverage_pct.total_cmp(&b.coverage_pct))
-                        .map(|p| format!("{} ({:.1}%)", p.short_name, p.coverage_pct))
-                        .unwrap_or_else(|| "underfunded crises".into());
-                    Some((
-                        *total_required_usd,
-                        *total_funded_usd,
-                        *total_gap_usd,
-                        *global_coverage_pct,
-                        worst,
-                    ))
-                }
-                _ => None,
-            })
-            .unwrap_or((0.0, 0.0, 0.0, 0.0, String::new()));
-
-        let unmet_pct = (100.0 - global_cov).max(0.0);
+        let funding = plans.visuals.iter().find_map(|v| match v {
+            VisualBlock::FundingGapBars {
+                global_coverage_pct,
+                total_required_usd,
+                total_funded_usd,
+                total_gap_usd,
+                items,
+                ..
+            } => {
+                let worst = items
+                    .iter()
+                    .min_by(|a, b| a.coverage_pct.total_cmp(&b.coverage_pct))?;
+                Some((
+                    format_usd(*total_required_usd),
+                    format_usd(*total_funded_usd),
+                    format_usd(*total_gap_usd),
+                    *global_coverage_pct,
+                    format!("{} ({:.1}%)", worst.short_name, worst.coverage_pct),
+                ))
+            }
+            _ => None,
+        });
 
         // Extract top host-strain callout from World Bank × UNHCR ScatterMatrix
-        let strain_headline = burden
-            .visuals
-            .iter()
-            .find_map(|v| match v {
-                VisualBlock::ScatterMatrix { title, .. } => Some(title.clone()),
-                _ => None,
-            })
-            .unwrap_or_else(|| {
-                "Low-income neighbors carry far higher refugee burdens per capita than wealthy nations"
-                    .into()
-            });
+        let strain_headline = burden.visuals.iter().find_map(|v| match v {
+            VisualBlock::ScatterMatrix { title, .. } => Some(title.clone()),
+            _ => None,
+        });
 
         // --- HERO BRIEFING (5-Second Insight) ---
+        // A source that fails is left out of the text. It must never be shown as zero.
+        let mut source_names = vec!["UNHCR"];
+        let mut source_details = vec![format!("UNHCR ({})", format_compact(last_unhcr_tot))];
+        let mut supporting_stats: Vec<KpiItem> = Vec::new();
+        let mut insights: Vec<EditorialInsight> = Vec::new();
+
+        let unrwa_label = unrwa_total.map(format_compact);
+        let unrwa_group = match &unrwa_label {
+            Some(total) => format!("{total} UNRWA Palestine refugees"),
+            None => "UNRWA Palestine refugees".to_string(),
+        };
+        if let Some(total) = &unrwa_label {
+            source_names.push("UNRWA");
+            source_details.push(format!("UNRWA ({total})"));
+        }
+        if strain_headline.is_some() {
+            source_names.push("World Bank");
+            source_details.push("World Bank macro data".into());
+        }
+
+        let mut headline = format!(
+            "{} people are forcibly displaced in {last_y}—up +{decade_growth_pct:.0}% since {first_y}.",
+            format_compact(complete_total),
+        );
+        if let Some((required, funded, gap, coverage_pct, worst)) = &funding {
+            let unmet_pct = (100.0 - coverage_pct).max(0.0);
+            source_names.push("OCHA FTS");
+            source_details.push(format!(
+                "UN OCHA FTS ({funded} funded of {required} required across {last_y} appeals)"
+            ));
+            headline = format!(
+                "{} people are forcibly displaced—yet {unmet_pct:.1}% of {last_y} humanitarian appeal funding ({gap}) is missing.",
+                format_compact(complete_total),
+            );
+            supporting_stats.push(KpiItem {
+                label: "Unmet Appeal Gap".into(),
+                value: gap.clone(),
+                delta: Some(format!("{coverage_pct:.1}% funded")),
+                sublabel: Some(format!("{funded} of {required} required")),
+                tone: Some("rose".into()),
+            });
+            insights.push(EditorialInsight {
+                tag: "FUNDING CLIFF".into(),
+                headline: format!(
+                    "{unmet_pct:.1}% of {last_y} global appeal needs—{gap}—remain unfunded."
+                ),
+                evidence: format!(
+                    "UN OCHA FTS tracks {funded} received against {required} required; the lowest-funded major appeal is {worst}."
+                ),
+                action: "Reallocate flexible pooled funding (CERF / country-based pooled funds) toward appeals below 40% coverage.".into(),
+                confidence: "High · Official OCHA FTS".into(),
+            });
+        }
+
+        supporting_stats.push(KpiItem {
+            label: "Internally Displaced".into(),
+            value: format!("{idp_share_pct:.1}%"),
+            delta: Some(format_compact(l_idp)),
+            sublabel: Some("Remain within own borders".into()),
+            tone: Some("amber".into()),
+        });
+        supporting_stats.push(KpiItem {
+            label: "Cross-Border Flight".into(),
+            value: format_compact(total_cross_border + unrwa_total.unwrap_or(0)),
+            delta: Some(format!("Top 5 UNHCR = {top5_share:.0}%")),
+            sublabel: Some(format!(
+                "{} UNHCR{} · {} stateless",
+                format_compact(l_ref),
+                unrwa_label
+                    .as_ref()
+                    .map(|total| format!(" · {total} UNRWA"))
+                    .unwrap_or_default(),
+                format_compact(l_stateless)
+            )),
+            tone: Some("sky".into()),
+        });
+
+        insights.push(EditorialInsight {
+            tag: "IN-COUNTRY REALITY".into(),
+            headline: format!(
+                "{idp_share_pct:.1}% ({}) of UNHCR-tracked displaced people never cross a border.",
+                format_compact(l_idp)
+            ),
+            evidence: format!(
+                "IDPs outnumber UNHCR refugees ({}) by more than 2-to-1 and drove most of the +{decade_growth_pct:.0}% surge since {first_y}.",
+                format_compact(l_ref)
+            ),
+            action: "Prioritize local NGO partnerships, cash-based assistance, and protection inside crisis states—not just border reception.".into(),
+            confidence: "High · UNHCR Population API".into(),
+        });
+        if let Some(headline) = strain_headline {
+            insights.push(EditorialInsight {
+                tag: "CAPACITY PARADOX".into(),
+                headline,
+                evidence: "Cross-referencing UNHCR host stocks with World Bank GDP & population shows low-income neighbors absorb vastly higher burdens per resident and per $1B GDP.".into(),
+                action: "Pair emergency relief with multi-year host-community infrastructure grants (schools, clinics, water) in frontline neighbors.".into(),
+                confidence: "High · UNHCR × World Bank".into(),
+            });
+        }
+        insights.push(EditorialInsight {
+            tag: "CONCENTRATION".into(),
+            headline: format!(
+                "Just 5 origin crises drive {top5_share:.1}% ({}) of all cross-border flight.",
+                format_compact(top5_sum)
+            ),
+            evidence: format!("Led by {}.", top5_names.join(", ")),
+            action: "Build multi-year regional compact responses along the top 5 corridors rather than short-cycle emergency appeals.".into(),
+            confidence: "High · UNHCR Corridor Matrix".into(),
+        });
+
         let hero = VisualBlock::HeroBriefing {
             id: Uuid::new_v4().to_string(),
             kicker: format!("GLOBAL FORCED DISPLACEMENT BRIEFING · {last_y} LIVE DATA"),
-            headline: if tot_req > 0.0 {
-                format!(
-                    "{} people are forcibly displaced—yet {:.1}% of {last_y} humanitarian appeal funding ({}) is missing.",
-                    format_compact(complete_total),
-                    unmet_pct,
-                    format_usd(tot_gap),
-                )
-            } else {
-                format!(
-                    "{} people are forcibly displaced in {last_y}—up +{:.0}% since {first_y}.",
-                    format_compact(complete_total),
-                    decade_growth_pct,
-                )
-            },
-            subheadline: format!(
-                "Combining UNHCR ({}), UNRWA ({}), World Bank macro data, and UN OCHA FTS ({} funded of {} required across {last_y} appeals) reveals where displacement is concentrated, which host economies face extreme strain, and where unmet funding gaps are widest.",
-                format_compact(last_unhcr_tot),
-                format_compact(unrwa_total),
-                format_usd(tot_funded),
-                format_usd(tot_req),
-            ),
+            headline,
+            subheadline: format!("Based on {}.", source_details.join(", ")),
             primary_stat: format_compact(complete_total),
-            primary_label: format!("Total Forcibly Displaced ({last_y} · UNHCR + UNRWA)"),
-            supporting_stats: vec![
-                KpiItem {
-                    label: "Unmet Appeal Gap".into(),
-                    value: format_usd(tot_gap),
-                    delta: Some(format!("{global_cov:.1}% funded")),
-                    sublabel: Some(format!("{} of {} required", format_usd(tot_funded), format_usd(tot_req))),
-                    tone: Some("rose".into()),
-                },
-                KpiItem {
-                    label: "Internally Displaced".into(),
-                    value: format!("{idp_share_pct:.1}%"),
-                    delta: Some(format_compact(l_idp)),
-                    sublabel: Some("Remain within own borders".into()),
-                    tone: Some("amber".into()),
-                },
-                KpiItem {
-                    label: "Cross-Border Flight".into(),
-                    value: format_compact(total_cross_border + unrwa_total),
-                    delta: Some(format!("Top 5 UNHCR = {top5_share:.0}%")),
-                    sublabel: Some(format!(
-                        "{} UNHCR · {} UNRWA · {} stateless",
-                        format_compact(l_ref),
-                        format_compact(unrwa_total),
-                        format_compact(l_stateless)
-                    )),
-                    tone: Some("sky".into()),
-                },
-            ],
-            insights: vec![
-                EditorialInsight {
-                    tag: "FUNDING CLIFF".into(),
-                    headline: format!(
-                        "Over half ({unmet_pct:.1}%) of {last_y} global appeal needs—{}—remain unfunded.",
-                        format_usd(tot_gap)
-                    ),
-                    evidence: format!(
-                        "UN OCHA FTS tracks {} received against {} required; coverage spans 3× across crises, led downward by {worst_plan_desc}.",
-                        format_usd(tot_funded),
-                        format_usd(tot_req),
-                    ),
-                    action: "Reallocate flexible pooled funding (CERF / country-based pooled funds) toward appeals below 40% coverage.".into(),
-                    confidence: "High · Official OCHA FTS".into(),
-                },
-                EditorialInsight {
-                    tag: "IN-COUNTRY REALITY".into(),
-                    headline: format!(
-                        "{idp_share_pct:.1}% ({}) of UNHCR-tracked displaced people never cross a border.",
-                        format_compact(l_idp)
-                    ),
-                    evidence: format!(
-                        "IDPs outnumber UNHCR refugees ({}) by more than 2-to-1 and drove most of the +{decade_growth_pct:.0}% surge since {first_y}.",
-                        format_compact(l_ref)
-                    ),
-                    action: "Prioritize local NGO partnerships, cash-based assistance, and protection inside crisis states—not just border reception.".into(),
-                    confidence: "High · UNHCR Population API".into(),
-                },
-                EditorialInsight {
-                    tag: "CAPACITY PARADOX".into(),
-                    headline: strain_headline,
-                    evidence: "Cross-referencing UNHCR host stocks with World Bank GDP & population shows low-income neighbors absorb vastly higher burdens per resident and per $1B GDP.".into(),
-                    action: "Pair emergency relief with multi-year host-community infrastructure grants (schools, clinics, water) in frontline neighbors.".into(),
-                    confidence: "High · UNHCR × World Bank".into(),
-                },
-                EditorialInsight {
-                    tag: "CONCENTRATION".into(),
-                    headline: format!(
-                        "Just 5 origin crises drive {top5_share:.1}% ({}) of all cross-border flight.",
-                        format_compact(top5_sum)
-                    ),
-                    evidence: format!("Led by {}.", top5_names.join(", ")),
-                    action: "Build multi-year regional compact responses along the top 5 corridors rather than short-cycle emergency appeals.".into(),
-                    confidence: "High · UNHCR Corridor Matrix".into(),
-                },
-            ],
+            primary_label: if unrwa_total.is_some() {
+                format!("Total Forcibly Displaced ({last_y} · UNHCR + UNRWA)")
+            } else {
+                format!("Total Forcibly Displaced ({last_y} · UNHCR only, UNRWA unavailable)")
+            },
+            supporting_stats,
+            insights,
             citation: SourceCitation {
-                source: "UNHCR + UNRWA + World Bank + OCHA FTS".into(),
+                source: source_names.join(" + "),
                 dataset: "Integrated 360° Humanitarian Synthesis".into(),
                 period: format!("{first_y}–{last_y}"),
                 url: trend_url.clone(),
@@ -518,8 +529,7 @@ impl Orchestrator {
                 "Forced displacement grew +{decade_growth_pct:.0}% since {first_y}—driven primarily by people displaced inside their own borders"
             ),
             subtitle: Some(format!(
-                "UNHCR end-year populations ({first_y}–{last_y}, excluding {} UNRWA Palestine refugees). Direct labels at {last_y}.",
-                format_compact(unrwa_total)
+                "UNHCR end-year populations ({first_y}–{last_y}, excluding {unrwa_group}). Direct labels at {last_y}."
             )),
             chart_type: "line".into(),
             categories: by_year.keys().map(|y| y.to_string()).collect(),
@@ -600,8 +610,7 @@ impl Orchestrator {
                 clean_country_name(&top10_orig.get(2).map(|r| r.1.as_str()).unwrap_or("Syria")),
             ),
             subtitle: Some(format!(
-                "Top 10 countries of origin in {last_y} (Refugees + Asylum-Seekers + OIP; excludes {} UNRWA Palestine refugees)",
-                format_compact(unrwa_total)
+                "Top 10 countries of origin in {last_y} (Refugees + Asylum-Seekers + OIP; excludes {unrwa_group})"
             )),
             chart_type: "horizontal_bar".into(),
             categories: top10_orig
@@ -1175,51 +1184,10 @@ impl Orchestrator {
         let year = args.get("year").and_then(Value::as_i64).unwrap_or(latest);
         let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(15) as usize;
 
-        let q = UnhcrQuery {
-            coo: coo.clone(),
-            coa: coa.clone(),
-            coo_all: coo.is_none(),
-            coa_all: coa.is_none(),
-            year: Some(year),
-            limit: 10000,
-            ..Default::default()
-        };
-
-        let (records, url) = self.unhcr.fetch_population(&q).await?;
-
-        let mut pair_totals: HashMap<(String, String), (String, String, i64)> = HashMap::new();
-        for r in records {
-            let from_iso = r.coo_iso.unwrap_or_default();
-            let to_iso = r.coa_iso.unwrap_or_default();
-            if from_iso.is_empty()
-                || to_iso.is_empty()
-                || from_iso == "UNK"
-                || to_iso == "UNK"
-                || from_iso == to_iso
-            {
-                continue;
-            }
-            let total = r.refugees + r.asylum_seekers + r.oip;
-            if total <= 0 {
-                continue;
-            }
-            let from_name = r
-                .coo_name
-                .unwrap_or_else(|| label_iso(&from_iso));
-            let to_name = r
-                .coa_name
-                .unwrap_or_else(|| label_iso(&to_iso));
-            let entry = pair_totals
-                .entry((from_iso, to_iso))
-                .or_insert((from_name, to_name, 0));
-            entry.2 += total;
-        }
-
-        let mut ranked: Vec<(String, String, String, String, i64)> = pair_totals
-            .into_iter()
-            .map(|((fi, ti), (fnm, tnm, val))| (fi, fnm, ti, tnm, val))
-            .collect();
-        ranked.sort_by(|a, b| b.4.cmp(&a.4));
+        let (mut ranked, url) = self
+            .unhcr
+            .fetch_corridors(coo.clone(), coa.clone(), year)
+            .await?;
         ranked.truncate(limit.clamp(5, 120));
 
         let viz_type = args
@@ -1258,39 +1226,28 @@ impl Orchestrator {
         let mut sankey_links: Vec<SankeyLink> = Vec::new();
         let mut table_rows: Vec<Map<String, Value>> = Vec::new();
 
-        for (idx, (fi, fnm, ti, tnm, val)) in ranked.iter().enumerate() {
-            if let (Some(fc), Some(tc)) = (coords_for_iso3(fi), coords_for_iso3(ti)) {
-                arcs.push(FlowArc {
-                    from_name: fnm.clone(),
-                    from_iso3: fi.clone(),
-                    from_coords: fc,
-                    to_name: tnm.clone(),
-                    to_iso3: ti.clone(),
-                    to_coords: tc,
-                    value: *val,
-                    metric: "Refugees, Asylum-Seekers & OIP".into(),
-                });
-            }
+        for (idx, c) in ranked.iter().enumerate() {
+            arcs.extend(c.to_arc());
 
             if idx < 16 {
-                let src_label = format!("Origin: {}", clean_country_name(fnm));
-                let dst_label = format!("Host: {}", clean_country_name(tnm));
+                let src_label = format!("Origin: {}", clean_country_name(&c.from_name));
+                let dst_label = format!("Host: {}", clean_country_name(&c.to_name));
                 sankey_nodes_set.insert(src_label.clone());
                 sankey_nodes_set.insert(dst_label.clone());
                 sankey_links.push(SankeyLink {
                     source: src_label,
                     target: dst_label,
-                    value: *val as f64,
+                    value: c.people as f64,
                 });
             }
 
             if idx < 25 {
                 let mut m = Map::new();
-                m.insert("origin".into(), json!(clean_country_name(fnm)));
-                m.insert("origin_iso3".into(), json!(fi));
-                m.insert("host".into(), json!(clean_country_name(tnm)));
-                m.insert("host_iso3".into(), json!(ti));
-                m.insert("displaced".into(), json!(val));
+                m.insert("origin".into(), json!(clean_country_name(&c.from_name)));
+                m.insert("origin_iso3".into(), json!(c.from_iso3));
+                m.insert("host".into(), json!(clean_country_name(&c.to_name)));
+                m.insert("host_iso3".into(), json!(c.to_iso3));
+                m.insert("displaced".into(), json!(c.people));
                 table_rows.push(m);
             }
         }
@@ -1366,10 +1323,10 @@ impl Orchestrator {
             .unwrap_or("pyramid");
 
         let scope = match (&coo, &coa) {
-            (Some(o), Some(a)) => format!("{} → {}", clean_country_name(&label_iso(o)), clean_country_name(&label_iso(a))),
-            (Some(o), None) => format!("Displaced from {}", clean_country_name(&label_iso(o))),
-            (None, Some(a)) => format!("Hosted in {}", clean_country_name(&label_iso(a))),
-            (None, None) => "Global Displaced Population".to_string(),
+            (Some(o), Some(a)) => format!("refugees from {} living in {}", clean_country_name(&label_iso(o)), clean_country_name(&label_iso(a))),
+            (Some(o), None) => format!("refugees from {}", clean_country_name(&label_iso(o))),
+            (None, Some(a)) => format!("refugees living in {}", clean_country_name(&label_iso(a))),
+            (None, None) => "refugees worldwide".to_string(),
         };
 
         // Helper closure-style query for a candidate year
@@ -1485,8 +1442,9 @@ impl Orchestrator {
             });
         }
 
-        let (mut f0, mut f5, mut f12, mut f18, mut f60, mut f_tot) = (0i64, 0, 0, 0, 0, 0);
-        let (mut m0, mut m5, mut m12, mut m18, mut m60, mut m_tot) = (0i64, 0, 0, 0, 0, 0);
+        let (mut f0, mut f5, mut f12, mut f18, mut f60) = (0i64, 0, 0, 0, 0);
+        let (mut m0, mut m5, mut m12, mut m18, mut m60) = (0i64, 0, 0, 0, 0);
+        let mut all_refugees = 0i64;
 
         for r in records {
             f0 += r.f_0_4;
@@ -1494,28 +1452,21 @@ impl Orchestrator {
             f12 += r.f_12_17;
             f18 += r.f_18_59;
             f60 += r.f_60;
-            f_tot += r.f_total;
             m0 += r.m_0_4;
             m5 += r.m_5_11;
             m12 += r.m_12_17;
             m18 += r.m_18_59;
             m60 += r.m_60;
-            m_tot += r.m_total;
+            all_refugees += r.total;
         }
 
-        let f_cohort_sum = f0 + f5 + f12 + f18 + f60;
-        let m_cohort_sum = m0 + m5 + m12 + m18 + m60;
-        if f_tot == 0 {
-            f_tot = f_cohort_sum;
-        }
-        if m_tot == 0 {
-            m_tot = m_cohort_sum;
-        }
-
+        // Shares are of people whose age and sex are known. UNHCR does not have both for everyone.
+        let f_tot = f0 + f5 + f12 + f18 + f60;
+        let m_tot = m0 + m5 + m12 + m18 + m60;
+        let total = f_tot + m_tot;
         let children = f0 + f5 + f12 + m0 + m5 + m12;
-        let total = (f_tot + m_tot).max(f_cohort_sum + m_cohort_sum);
-        let pct_female = if total > 0 { (f_tot as f64 / total as f64) * 100.0 } else { 0.0 };
-        let pct_children = if total > 0 { (children as f64 / total as f64) * 100.0 } else { 0.0 };
+        let pct_female = (f_tot as f64 / total as f64) * 100.0;
+        let pct_children = (children as f64 / total as f64) * 100.0;
 
         let year = effective_year;
         let citation = SourceCitation {
@@ -1532,8 +1483,9 @@ impl Orchestrator {
                 "Children make up {pct_children:.1}% of {scope} ({pct_female:.1}% female · {year})"
             ),
             subtitle: Some(format!(
-                "UNHCR age- and sex-disaggregated sample of {} people ({year} latest published demographics) — switch views for Pyramid, Grouped Bar, Donut, or CSV",
-                format_compact(total)
+                "Based on the {} of {} refugees whose age and sex are known ({year}) — switch views for Pyramid, Grouped Bar, Donut, or CSV",
+                format_compact(total),
+                format_compact(all_refugees)
             )),
             cohorts: vec![
                 "0–4".into(),
@@ -1559,7 +1511,8 @@ impl Orchestrator {
                 "year": year,
                 "scope": scope,
                 "viz_type": viz_type,
-                "total_disaggregated": total,
+                "refugees_total": all_refugees,
+                "refugees_with_known_age_and_sex": total,
                 "female_total": f_tot,
                 "male_total": m_tot,
                 "children_under_18": children,
@@ -1630,9 +1583,7 @@ impl Orchestrator {
         let mut sample_url = String::from("https://api.unhcr.org/population/v1/population/");
 
         for (iso, res) in results {
-            let Ok((records, url)) = res else {
-                continue;
-            };
+            let (records, url) = res?;
             sample_url = url;
             let mut by_y: BTreeMap<i64, i64> = BTreeMap::new();
             for r in records {
@@ -1784,6 +1735,9 @@ impl Orchestrator {
                     e.2 += r.dec_rejected;
                     e.3 += r.dec_closed;
                 }
+                if by_year.values().all(|v| v.0 + v.1 + v.2 + v.3 == 0) {
+                    return Ok(no_data("get_asylum_and_solutions", format!("No UNHCR asylum decision data is available for {scope} ({year_from}–{year_to}).")));
+                }
                 let citation = SourceCitation {
                     source: "UNHCR".into(),
                     dataset: "Asylum Decisions API v1".into(),
@@ -1845,6 +1799,9 @@ impl Orchestrator {
                     e.1 += r.resettlement;
                     e.2 += r.naturalisation;
                 }
+                if by_year.values().all(|v| v.0 + v.1 + v.2 == 0) {
+                    return Ok(no_data("get_asylum_and_solutions", format!("No UNHCR returns, resettlement or naturalization data is available for {scope} ({year_from}–{year_to}).")));
+                }
                 let citation = SourceCitation {
                     source: "UNHCR".into(),
                     dataset: "Durable Solutions API v1".into(),
@@ -1897,6 +1854,9 @@ impl Orchestrator {
                 for r in records {
                     *by_year.entry(r.year).or_insert(0) += r.applied;
                 }
+                if by_year.values().all(|&v| v == 0) {
+                    return Ok(no_data("get_asylum_and_solutions", format!("No UNHCR data on new asylum applications is available for {scope} ({year_from}–{year_to}).")));
+                }
                 let citation = SourceCitation {
                     source: "UNHCR".into(),
                     dataset: "Asylum Applications API v1".into(),
@@ -1907,7 +1867,7 @@ impl Orchestrator {
                     id: Uuid::new_v4().to_string(),
                     act_label: None,
                     title: format!("New Asylum Applications — {scope} ({year_from}–{year_to})"),
-                    subtitle: Some("Annual new claims lodged".into()),
+                    subtitle: Some("New claims per year, without appeals or repeat claims".into()),
                     chart_type: "line".into(),
                     categories: by_year.keys().map(|y| y.to_string()).collect(),
                     series: vec![ChartSeries {
@@ -1933,7 +1893,10 @@ impl Orchestrator {
     }
 
     async fn tool_funding_and_players(&self, args: &Value) -> AppResult<ToolOutcome> {
-        let year = args.get("year").and_then(Value::as_i64).unwrap_or(2025);
+        let year = args
+            .get("year")
+            .and_then(Value::as_i64)
+            .unwrap_or_else(|| i64::from(Utc::now().year()));
         let iso = clean_iso(args.get("country_iso3"));
 
         if let Some(country_iso) = iso {
@@ -2114,15 +2077,7 @@ impl Orchestrator {
             0.0
         };
 
-        let mut top_plans: Vec<_> = all_plans
-            .iter()
-            .filter(|p| p.requirements_usd >= 250_000_000.0)
-            .cloned()
-            .collect();
-        if top_plans.len() < 8 {
-            top_plans = all_plans.iter().take(12).cloned().collect();
-        }
-        top_plans.truncate(14);
+        let top_plans = pick_major_plans(&all_plans);
 
         let citation = SourceCitation {
             source: "UN OCHA FTS".into(),
@@ -2171,7 +2126,7 @@ impl Orchestrator {
             act_label: Some("ACT IV · FUNDING REALITY & ACTION".into()),
             title: headline,
             subtitle: format!(
-                "Major {year} UN-coordinated appeals (≥ $250M). Red highlights critically underfunded appeals (<40% covered); dashed line marks the {global_coverage_pct:.1}% global average."
+                "Largest {year} UN-coordinated appeals, plus the best- and worst-funded major ones. Red highlights critically underfunded appeals (<40% covered); dashed line marks the {global_coverage_pct:.1}% global average."
             ),
             global_coverage_pct: (global_coverage_pct * 10.0).round() / 10.0,
             total_required_usd,
@@ -2618,6 +2573,12 @@ impl Orchestrator {
             .as_deref()
             .map(label_iso)
             .unwrap_or_else(|| "Global".to_string());
+        if by_year.values().all(|&v| v == 0) {
+            return Ok(no_data(
+                "get_unrwa_and_idmc",
+                format!("No {} data is available for {scope} ({year_from}–{year_to}).", dataset.to_uppercase()),
+            ));
+        }
         let citation = SourceCitation {
             source: source_label.into(),
             dataset: metric_title.into(),
@@ -2852,6 +2813,40 @@ impl Orchestrator {
     }
 }
 
+fn no_data(tool: &str, message: String) -> ToolOutcome {
+    ToolOutcome {
+        id: None,
+        name: tool.into(),
+        response_json: json!({ "no_data": true, "message": message }),
+        visuals: vec![],
+        citations: vec![],
+    }
+}
+
+/// The 14 largest appeals, plus the best- and worst-funded major ones if they are smaller than that.
+/// Expects `plans` sorted by requirements, largest first.
+fn pick_major_plans(plans: &[PlanSummary]) -> Vec<PlanSummary> {
+    let mut major: Vec<&PlanSummary> = plans
+        .iter()
+        .filter(|p| p.requirements_usd >= 250_000_000.0)
+        .collect();
+    if major.len() < 8 {
+        major = plans.iter().take(12).collect();
+    }
+    let by_coverage = |a: &&&PlanSummary, b: &&&PlanSummary| a.coverage_pct.total_cmp(&b.coverage_pct);
+    let extremes = [
+        major.iter().min_by(by_coverage).copied(),
+        major.iter().max_by(by_coverage).copied(),
+    ];
+    major.truncate(14);
+    for plan in extremes.into_iter().flatten() {
+        if !major.iter().any(|p| p.id == plan.id) {
+            major.push(plan);
+        }
+    }
+    major.into_iter().cloned().collect()
+}
+
 fn clean_iso(val: Option<&Value>) -> Option<String> {
     val.and_then(Value::as_str)
         .map(|s| s.trim().to_uppercase())
@@ -2949,6 +2944,14 @@ fn iso3_to_world_atlas_name(iso3: &str, fallback: &str) -> String {
         "DOM" => "Dominican Rep.".into(),
         "CIV" => "Côte d'Ivoire".into(),
         "CZE" => "Czechia".into(),
+        "SRB" => "Serbia".into(),
+        "MKD" => "Macedonia".into(),
+        "LAO" => "Laos".into(),
+        "ESH" => "W. Sahara".into(),
+        "GNQ" => "Eq. Guinea".into(),
+        "SWZ" => "eSwatini".into(),
+        "SLB" => "Solomon Is.".into(),
+        "BRN" => "Brunei".into(),
         _ => clean_country_name(fallback),
     }
 }
@@ -3082,5 +3085,26 @@ mod tests {
         assert_eq!(format_compact(12_340_000), "12.34M");
         assert_eq!(format_usd(2_450_000_000.0), "$2.45B");
         assert_eq!(format_pct_delta(110, 100), "+10.0% YoY");
+    }
+
+    #[test]
+    fn major_plans_keep_the_worst_funded_one() {
+        let plan = |i: usize, coverage_pct: f64| PlanSummary {
+            id: i.to_string(),
+            name: format!("Plan {i}"),
+            year: 2026,
+            requirements_usd: 3_000_000_000.0 - i as f64 * 100_000_000.0,
+            funding_usd: 0.0,
+            coverage_pct,
+            countries: vec![],
+        };
+        let mut plans: Vec<PlanSummary> = (0..20).map(|i| plan(i, 50.0 + i as f64 / 10.0)).collect();
+        plans[18].coverage_pct = 14.6;
+        plans[19].coverage_pct = 90.0;
+
+        let picked = pick_major_plans(&plans);
+        assert_eq!(picked.len(), 16);
+        assert!(picked.iter().any(|p| p.id == "18"));
+        assert!(picked.iter().any(|p| p.id == "19"));
     }
 }

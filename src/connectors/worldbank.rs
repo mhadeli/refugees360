@@ -67,7 +67,7 @@ impl WorldBankClient {
                 return Err(AppError::Upstream(format!(
                     "World Bank API returned HTTP {}: {}",
                     status,
-                    &text[..text.len().min(300)]
+                    text.chars().take(300).collect::<String>()
                 )));
             }
             self.db

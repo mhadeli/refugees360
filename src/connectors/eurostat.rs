@@ -6,7 +6,7 @@ use serde_json::Value;
 use tracing::info;
 
 use crate::{
-    db::Database,
+    db::{Database, countries::name_for_iso3},
     error::{AppError, AppResult},
 };
 
@@ -31,14 +31,21 @@ impl EurostatClient {
     }
 
     /// Fetch monthly first-time asylum applicants from Eurostat (`migr_asyappctzm`).
-    /// Accepts an EU ISO3 code (e.g. "DEU", "FRA", "ESP", "ITA", "GRC") or None/"EU" for EU27_2020 total.
+    /// Accepts a European ISO3 code (e.g. "DEU", "FRA", "MLT") or None for the EU-27 total.
+    /// Returns no points for a country Eurostat does not cover.
     pub async fn fetch_monthly_asylum(
         &self,
         country_iso3: Option<&str>,
         since_period: &str,
     ) -> AppResult<(String, Vec<MonthlyAsylumPoint>, String)> {
         let (geo_code, geo_label) = match country_iso3 {
-            Some(iso) if !iso.trim().is_empty() => iso3_to_eurostat_geo(iso),
+            Some(iso) if !iso.trim().is_empty() => match iso3_to_eurostat_geo(iso) {
+                Some(geo) => geo,
+                None => {
+                    let name = name_for_iso3(iso).unwrap_or(iso).to_string();
+                    return Ok((name, vec![], String::new()));
+                }
+            },
             _ => ("EU27_2020", "European Union (EU-27)"),
         };
 
@@ -59,7 +66,7 @@ impl EurostatClient {
                 return Err(AppError::Upstream(format!(
                     "Eurostat API returned HTTP {}: {}",
                     status,
-                    &text[..text.len().min(300)]
+                    text.chars().take(300).collect::<String>()
                 )));
             }
             self.db
@@ -105,8 +112,8 @@ fn parse_eurostat_time_series(body: &str) -> AppResult<Vec<MonthlyAsylumPoint>> 
         .collect())
 }
 
-pub fn iso3_to_eurostat_geo(iso3: &str) -> (&'static str, &'static str) {
-    match iso3.trim().to_uppercase().as_str() {
+pub fn iso3_to_eurostat_geo(iso3: &str) -> Option<(&'static str, &'static str)> {
+    let geo = match iso3.trim().to_uppercase().as_str() {
         "DEU" => ("DE", "Germany"),
         "FRA" => ("FR", "France"),
         "ESP" => ("ES", "Spain"),
@@ -134,8 +141,15 @@ pub fn iso3_to_eurostat_geo(iso3: &str) -> (&'static str, &'static str) {
         "EST" => ("EE", "Estonia"),
         "CHE" => ("CH", "Switzerland"),
         "NOR" => ("NO", "Norway"),
-        _ => ("EU27_2020", "European Union (EU-27)"),
-    }
+        "LUX" => ("LU", "Luxembourg"),
+        "MLT" => ("MT", "Malta"),
+        "ISL" => ("IS", "Iceland"),
+        "LIE" => ("LI", "Liechtenstein"),
+        "GBR" => ("UK", "United Kingdom"),
+        "EUU" => ("EU27_2020", "European Union (EU-27)"),
+        _ => return None,
+    };
+    Some(geo)
 }
 
 #[cfg(test)]
@@ -159,5 +173,11 @@ mod tests {
         assert_eq!(pts[0].month, "2025-01");
         assert_eq!(pts[0].applicants, 66860);
         assert_eq!(pts[1].applicants, 59150);
+    }
+
+    #[test]
+    fn never_swaps_in_the_eu_total_for_a_country() {
+        assert_eq!(iso3_to_eurostat_geo("MLT"), Some(("MT", "Malta")));
+        assert_eq!(iso3_to_eurostat_geo("SDN"), None);
     }
 }

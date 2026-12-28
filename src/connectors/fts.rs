@@ -82,7 +82,7 @@ impl FtsClient {
             return Err(AppError::Upstream(format!(
                 "OCHA FTS API returned HTTP {}: {}",
                 status,
-                &body[..body.len().min(300)]
+                body.chars().take(300).collect::<String>()
             )));
         }
 
@@ -101,26 +101,40 @@ impl FtsClient {
     ) -> AppResult<CountryFundingSummary> {
         let iso = country_iso3.trim().to_uppercase();
         let flow_url = format!(
-            "{FTS_BASE}/fts/flow?countryISO3={}&year={}&limit=250",
+            "{FTS_BASE}/fts/flow?countryISO3={}&year={}&limit=1000",
             urlencoding::encode(&iso),
             year
         );
 
-        let body = self.fetch_json_cached(&flow_url).await?;
-        let root: Value = serde_json::from_str(&body)?;
-        let data = root.get("data").unwrap_or(&root);
+        // FTS returns at most 1,000 flows per page, so follow its links to the last page.
+        let mut flows: Vec<Value> = Vec::new();
+        let mut incoming = Value::Null;
+        let mut next_page = Some(flow_url.clone());
+        while let Some(page_url) = next_page {
+            let mut root: Value = serde_json::from_str(&self.fetch_json_cached(&page_url).await?)?;
+            next_page = root
+                .pointer("/meta/nextLink")
+                .and_then(Value::as_str)
+                .map(ToString::to_string);
+            if let Some(totals) = root.pointer_mut("/data/incoming") {
+                incoming = totals.take();
+            }
+            match root.pointer_mut("/data/flows").map(Value::take) {
+                Some(Value::Array(page)) if !page.is_empty() => flows.extend(page),
+                _ => break,
+            }
+        }
 
-        let incoming = data.get("incoming");
         let mut total_incoming_usd = incoming
-            .and_then(|v| v.get("fundingTotal"))
+            .get("fundingTotal")
             .and_then(Value::as_f64)
             .unwrap_or(0.0);
         let total_pledges_usd = incoming
-            .and_then(|v| v.get("pledgeTotal"))
+            .get("pledgeTotal")
             .and_then(Value::as_f64)
             .unwrap_or(0.0);
         let mut flow_count = incoming
-            .and_then(|v| v.get("flowCount"))
+            .get("flowCount")
             .and_then(Value::as_u64)
             .unwrap_or(0) as usize;
 
@@ -129,42 +143,42 @@ impl FtsClient {
         let mut pair_totals: HashMap<(String, String), f64> = HashMap::new();
         let mut summed_flows = 0.0;
 
-        if let Some(flows) = data.get("flows").and_then(Value::as_array) {
-            if flow_count == 0 {
-                flow_count = flows.len();
+        if flow_count == 0 {
+            flow_count = flows.len();
+        }
+        for flow in &flows {
+            let amount = flow.get("amountUSD").and_then(Value::as_f64).unwrap_or(0.0);
+            // Leave out money moving inside or out of the country, and pledges not yet committed.
+            let received = flow["boundary"] == "incoming" && flow["status"] != "pledge";
+            if !received || amount <= 0.0 {
+                continue;
             }
-            for flow in flows {
-                let amount = flow.get("amountUSD").and_then(Value::as_f64).unwrap_or(0.0);
-                if amount <= 0.0 {
-                    continue;
-                }
-                summed_flows += amount;
+            summed_flows += amount;
 
-                let donors = extract_objects(flow.get("sourceObjects"), "Organization");
-                let recipients = extract_objects(flow.get("destinationObjects"), "Organization");
+            let donors = extract_objects(flow.get("sourceObjects"), "Organization");
+            let recipients = extract_objects(flow.get("destinationObjects"), "Organization");
 
-                let donor_name = donors
-                    .first()
-                    .cloned()
-                    .unwrap_or_else(|| "Unspecified Donor".to_string());
-                let recipient_name = recipients
-                    .first()
-                    .cloned()
-                    .unwrap_or_else(|| "Unspecified Implementing Partner".to_string());
+            let donor_name = donors
+                .first()
+                .cloned()
+                .unwrap_or_else(|| "Unspecified Donor".to_string());
+            let recipient_name = recipients
+                .first()
+                .cloned()
+                .unwrap_or_else(|| "Unspecified Implementing Partner".to_string());
 
-                let d_entry = donor_totals.entry(donor_name.clone()).or_insert((0.0, 0));
-                d_entry.0 += amount;
-                d_entry.1 += 1;
+            let d_entry = donor_totals.entry(donor_name.clone()).or_insert((0.0, 0));
+            d_entry.0 += amount;
+            d_entry.1 += 1;
 
-                let r_entry = recipient_totals
-                    .entry(recipient_name.clone())
-                    .or_insert((0.0, 0));
-                r_entry.0 += amount;
-                r_entry.1 += 1;
+            let r_entry = recipient_totals
+                .entry(recipient_name.clone())
+                .or_insert((0.0, 0));
+            r_entry.0 += amount;
+            r_entry.1 += 1;
 
-                if donor_name != recipient_name {
-                    *pair_totals.entry((donor_name, recipient_name)).or_insert(0.0) += amount;
-                }
+            if donor_name != recipient_name {
+                *pair_totals.entry((donor_name, recipient_name)).or_insert(0.0) += amount;
             }
         }
 
@@ -236,45 +250,37 @@ impl FtsClient {
         let plans_url = format!("{FTS_BASE}/plan/year/{year}");
         let flows_url = format!("{FTS_BASE}/fts/flow?year={year}&groupby=plan");
 
-        let (plans_body, flows_res) = tokio::join!(
+        // Both must succeed: without the funding totals, every plan would look 0% funded.
+        let (body, flows_body) = tokio::try_join!(
             self.fetch_json_cached(&plans_url),
             self.fetch_json_cached(&flows_url),
-        );
-        let body = plans_body?;
+        )?;
 
         // Build actual received funding map by planId from OCHA FTS groupby=plan report3
         let mut funding_by_plan: HashMap<String, f64> = HashMap::new();
-        if let Ok(flows_body) = flows_res {
-            if let Ok(flows_root) = serde_json::from_str::<Value>(&flows_body) {
-                if let Some(objects) = flows_root
-                    .get("data")
-                    .and_then(|d| d.get("report3"))
-                    .and_then(|r| r.get("fundingTotals"))
-                    .and_then(|ft| ft.get("objects"))
-                    .and_then(Value::as_array)
-                {
-                    for obj in objects {
-                        if let Some(breakdown) =
-                            obj.get("objectsBreakdown").and_then(Value::as_array)
-                        {
-                            for entry in breakdown {
-                                if let Some(pid) = entry.get("id").and_then(|v| {
-                                    v.as_str()
-                                        .map(ToString::to_string)
-                                        .or_else(|| v.as_i64().map(|n| n.to_string()))
-                                }) {
-                                    let amt = entry
-                                        .get("totalFunding")
-                                        .and_then(Value::as_f64)
-                                        .unwrap_or(0.0);
-                                    if amt > 0.0 {
-                                        *funding_by_plan.entry(pid).or_insert(0.0) += amt;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+        let flows_root: Value = serde_json::from_str(&flows_body)?;
+        let objects = flows_root
+            .pointer("/data/report3/fundingTotals/objects")
+            .and_then(Value::as_array);
+        for entry in objects
+            .into_iter()
+            .flatten()
+            .filter_map(|obj| obj.get("objectsBreakdown").and_then(Value::as_array))
+            .flatten()
+        {
+            let Some(pid) = entry.get("id").and_then(|v| {
+                v.as_str()
+                    .map(ToString::to_string)
+                    .or_else(|| v.as_i64().map(|n| n.to_string()))
+            }) else {
+                continue;
+            };
+            let amt = entry
+                .get("totalFunding")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
+            if amt > 0.0 {
+                *funding_by_plan.entry(pid).or_insert(0.0) += amt;
             }
         }
 
@@ -305,15 +311,7 @@ impl FtsClient {
                 .or_else(|| item.get("origRequirements").and_then(Value::as_f64))
                 .unwrap_or(0.0);
 
-            let funding_usd = funding_by_plan
-                .get(&id)
-                .copied()
-                .or_else(|| {
-                    item.get("funding")
-                        .and_then(|f| f.get("totalFunding"))
-                        .and_then(Value::as_f64)
-                })
-                .unwrap_or(0.0);
+            let funding_usd = funding_by_plan.get(&id).copied().unwrap_or(0.0);
 
             let coverage_pct = if requirements_usd > 0.0 {
                 (funding_usd / requirements_usd) * 100.0
@@ -365,6 +363,8 @@ fn extract_objects(val: Option<&Value>, target_type: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     #[test]
@@ -389,5 +389,46 @@ mod tests {
             extract_objects(flow.get("destinationObjects"), "Organization"),
             vec!["UNHCR"]
         );
+    }
+
+    #[tokio::test]
+    async fn adds_up_every_page_of_received_money() {
+        let base = "https://api.hpc.tools/v1/public";
+        let first = format!("{base}/fts/flow?countryISO3=SDN&year=2025&limit=1000");
+        let flow = |usd: i64, boundary: &str, status: &str| {
+            json!({
+                "amountUSD": usd, "boundary": boundary, "status": status,
+                "sourceObjects": [{"type": "Organization", "name": "Donor"}],
+                "destinationObjects": [{"type": "Organization", "name": "Agency"}]
+            })
+        };
+        let pages = [
+            (first.clone(), json!({
+                "meta": {"nextLink": format!("{first}&page=2")},
+                "data": {"incoming": {"fundingTotal": 300}, "flows": [
+                    flow(100, "incoming", "paid"),
+                    flow(70, "internal", "paid"),
+                    flow(50, "incoming", "pledge")
+                ]}
+            }).to_string()),
+            (format!("{first}&page=2"), json!({
+                "meta": {},
+                "data": {"incoming": {"fundingTotal": 300}, "flows": [flow(200, "incoming", "commitment")]}
+            }).to_string()),
+            (format!("{base}/plan/year/2025"), json!({"data": [{"id": 1, "revisedRequirements": 900}]}).to_string()),
+            (format!("{base}/fts/flow?year=2025&groupby=plan"), "<html>down</html>".to_string()),
+        ];
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        for (url, body) in &pages {
+            db.set_cached(&format!("fts:{url}"), "fts", body, 60).await.unwrap();
+        }
+        let fts = FtsClient::new(Client::new(), db);
+
+        let summary = fts.fetch_country_funding("SDN", 2025).await.unwrap();
+        assert_eq!(summary.top_donors[0].amount_usd, 300.0);
+        assert_eq!(summary.top_recipients[0].amount_usd, 300.0);
+
+        // Missing funding totals must be an error, not "0% funded".
+        assert!(fts.fetch_plans_for_year(2025).await.is_err());
     }
 }
